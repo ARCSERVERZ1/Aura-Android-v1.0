@@ -1,20 +1,25 @@
 package com.aura.family.ui.settings
 
+import android.app.TimePickerDialog
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.AccessTime
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material3.Button
@@ -26,27 +31,36 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.aura.family.data.preferences.AuraPreferencesRepository
 import com.aura.family.ui.theme.DeepNavy
+import com.aura.family.ui.theme.SoftTeal
 import kotlinx.coroutines.flow.collectLatest
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -54,6 +68,7 @@ fun AppSettingsScreen(
     viewModel: AppSettingsViewModel,
     onNavigateBack: () -> Unit
 ) {
+    val context = LocalContext.current
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -156,6 +171,162 @@ fun AppSettingsScreen(
                 }
             }
 
+            // Daily Reminder Notifications (2 daily scheduled notifications + custom message)
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                shape = RoundedCornerShape(16.dp)
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.NotificationsActive,
+                                contentDescription = null,
+                                tint = SoftTeal
+                            )
+                            Column {
+                                Text(
+                                    text = "Daily Check-In Reminders",
+                                    style = MaterialTheme.typography.titleMedium
+                                )
+                                Text(
+                                    text = "2 daily notifications with custom message",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Switch(
+                            checked = uiState.dailyReminderEnabled,
+                            onCheckedChange = viewModel::updateDailyReminderEnabled
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                TimePickerDialog(
+                                    context,
+                                    { _, selectedHour, selectedMinute ->
+                                        viewModel.updateDailyReminderTime(1, selectedHour, selectedMinute)
+                                    },
+                                    uiState.dailyReminder1Hour,
+                                    uiState.dailyReminder1Minute,
+                                    false
+                                ).show()
+                            },
+                            enabled = uiState.dailyReminderEnabled,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Rounded.AccessTime, contentDescription = null)
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Column {
+                                Text(
+                                    text = "Reminder 1",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = formatTime12Hour(
+                                        uiState.dailyReminder1Hour,
+                                        uiState.dailyReminder1Minute
+                                    ),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+
+                        OutlinedButton(
+                            onClick = {
+                                TimePickerDialog(
+                                    context,
+                                    { _, selectedHour, selectedMinute ->
+                                        viewModel.updateDailyReminderTime(2, selectedHour, selectedMinute)
+                                    },
+                                    uiState.dailyReminder2Hour,
+                                    uiState.dailyReminder2Minute,
+                                    false
+                                ).show()
+                            },
+                            enabled = uiState.dailyReminderEnabled,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Rounded.AccessTime, contentDescription = null)
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Column {
+                                Text(
+                                    text = "Reminder 2",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = formatTime12Hour(
+                                        uiState.dailyReminder2Hour,
+                                        uiState.dailyReminder2Minute
+                                    ),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = uiState.dailyReminderMessage,
+                        onValueChange = viewModel::updateDailyReminderMessage,
+                        enabled = uiState.dailyReminderEnabled,
+                        label = { Text("Notification Message") },
+                        placeholder = { Text(AuraPreferencesRepository.DEFAULT_DAILY_REMINDER_MESSAGE) },
+                        supportingText = {
+                            Text("Default: ${AuraPreferencesRepository.DEFAULT_DAILY_REMINDER_MESSAGE}")
+                        },
+                        maxLines = 2,
+                        keyboardOptions = KeyboardOptions(
+                            capitalization = KeyboardCapitalization.Sentences,
+                            imeAction = ImeAction.Done
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TextButton(
+                            onClick = viewModel::resetDailyReminderMessageDefault,
+                            enabled = uiState.dailyReminderEnabled
+                        ) {
+                            Text("Reset default")
+                        }
+                        TextButton(
+                            onClick = viewModel::sendTestDailyReminder,
+                            enabled = uiState.dailyReminderEnabled
+                        ) {
+                            Text("Test notification")
+                        }
+                    }
+                }
+            }
+
             Card(
                 colors = CardDefaults.cardColors(
                     containerColor = MaterialTheme.colorScheme.surfaceVariant
@@ -215,4 +386,13 @@ fun AppSettingsScreen(
             }
         }
     }
+}
+
+private fun formatTime12Hour(hour24: Int, minute: Int): String {
+    val amPm = if (hour24 < 12) "AM" else "PM"
+    val hour12 = when (val mod = hour24 % 12) {
+        0 -> 12
+        else -> mod
+    }
+    return String.format(Locale.US, "%d:%02d %s", hour12, minute, amPm)
 }

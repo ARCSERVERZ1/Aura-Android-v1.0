@@ -54,6 +54,11 @@
             android:exported="false" />
 
         <receiver
+            android:name=".background.DailyReminderReceiver"
+            android:enabled="true"
+            android:exported="false" />
+
+        <receiver
             android:name=".background.BootCompletedReceiver"
             android:enabled="true"
             android:exported="true">

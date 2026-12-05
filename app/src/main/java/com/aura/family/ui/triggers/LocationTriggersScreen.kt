@@ -247,7 +247,7 @@ fun LocationTriggersScreen(
                     ) {
                         Text("1%", style = MaterialTheme.typography.labelSmall)
                         Text(
-                            "Fires once; resets above ${(settings.lowBatteryThreshold + 2).coerceAtMost(100)}%",
+                            "Every 1% drop alerts; SOS if < 10%; resets > ${(settings.lowBatteryThreshold + 2).coerceAtMost(99)}%",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

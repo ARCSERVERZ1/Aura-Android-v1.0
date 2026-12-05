@@ -38,6 +38,7 @@ import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Tune
@@ -425,20 +426,37 @@ fun HomeScreen(
                                     .padding(horizontal = 6.dp)
                             )
 
-                            if (uiState.isPrivacyModeEnabled) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (uiState.isPrivacyModeEnabled) {
+                                    IconButton(
+                                        onClick = { coroutineScope.launch { drawerState.open() } },
+                                        modifier = Modifier.size(36.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Shield,
+                                            contentDescription = "Privacy Mode Active",
+                                            tint = WarningAmber,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
                                 IconButton(
-                                    onClick = { coroutineScope.launch { drawerState.open() } },
+                                    onClick = {
+                                        if (uiState.homeUrl.isNotBlank()) {
+                                            webViewRef?.reload()
+                                        } else {
+                                            onNavigateToAppSettings()
+                                        }
+                                    },
                                     modifier = Modifier.size(38.dp)
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Rounded.Shield,
-                                        contentDescription = "Privacy Mode Active",
-                                        tint = WarningAmber,
-                                        modifier = Modifier.size(18.dp)
+                                        imageVector = Icons.Rounded.Refresh,
+                                        contentDescription = "Refresh current page",
+                                        tint = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.size(20.dp)
                                     )
                                 }
-                            } else {
-                                Spacer(modifier = Modifier.width(38.dp))
                             }
                         }
 

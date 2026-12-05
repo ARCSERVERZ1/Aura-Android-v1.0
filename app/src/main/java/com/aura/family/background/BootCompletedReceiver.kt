@@ -33,6 +33,7 @@ class BootCompletedReceiver : BroadcastReceiver() {
                         intervalMinutes = settings.periodicIntervalMinutes
                     )
                     WorkScheduler.schedulePendingSync(context.applicationContext)
+                    DailyReminderReceiver.scheduleAll(context.applicationContext, settings)
                 }
             } finally {
                 pendingResult.finish()

@@ -20,6 +20,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import com.aura.family.background.AuraMonitoringService
+import com.aura.family.background.DailyReminderReceiver
 import com.aura.family.background.WorkScheduler
 import com.aura.family.ui.home.HomeScreen
 import com.aura.family.ui.home.HomeViewModel
@@ -54,6 +55,7 @@ class MainActivity : ComponentActivity() {
                             enabled = settings.isPeriodicEnabled,
                             intervalMinutes = settings.periodicIntervalMinutes
                         )
+                        DailyReminderReceiver.scheduleAll(applicationContext, settings)
                         startDestination = AuraRoutes.HOME
                     } else {
                         startDestination = AuraRoutes.ONBOARDING
@@ -128,7 +130,10 @@ private fun AuraNavHost(
 
         composable(AuraRoutes.APP_SETTINGS) {
             val vm: AppSettingsViewModel = viewModel(
-                factory = AppSettingsViewModel.Factory(container.preferencesRepository)
+                factory = AppSettingsViewModel.Factory(
+                    appContext = container.appContext,
+                    preferencesRepository = container.preferencesRepository
+                )
             )
             AppSettingsScreen(
                 viewModel = vm,

@@ -279,20 +279,33 @@ class AuraMonitoringService : Service() {
         val prefsRepo = container.preferencesRepository
         val settings = prefsRepo.settingsFlow.first()
 
-        // Reset anti-spam flag once battery recovers above threshold + 2%
-        if (settings.lowBatteryTriggered && batteryPct > settings.lowBatteryThreshold + 2) {
-            prefsRepo.setLowBatteryTriggered(false)
+        // Reset alert tracking once battery recovers above threshold + 2% (capped at 99%)
+        val resetThreshold = (settings.lowBatteryThreshold + 2).coerceAtMost(99)
+        if ((settings.lowBatteryTriggered || settings.lastLowBatteryAlertPct != -1) &&
+            batteryPct > resetThreshold
+        ) {
+            prefsRepo.resetLowBatteryAlert()
             return
         }
 
         if (settings.isPrivacyModeEnabled || !settings.isLowBatteryEnabled) return
 
-        if (batteryPct <= settings.lowBatteryThreshold && !isCharging && !settings.lowBatteryTriggered) {
-            prefsRepo.setLowBatteryTriggered(true)
-            container.telemetryManager.triggerTelemetry(
-                remarks = "BatteryLowAlert | $batteryPct% (Threshold ${settings.lowBatteryThreshold}%)",
-                sosFlag = false
-            )
+        if (batteryPct <= settings.lowBatteryThreshold && !isCharging) {
+            val shouldTrigger = settings.lastLowBatteryAlertPct == -1 ||
+                batteryPct < settings.lastLowBatteryAlertPct
+            if (shouldTrigger) {
+                prefsRepo.recordLowBatteryAlert(batteryPct)
+                val isCriticalSos = batteryPct < 10
+                val remarks = if (isCriticalSos) {
+                    "BatteryLowAlert | $batteryPct% (Threshold ${settings.lowBatteryThreshold}%, Critical <10%)"
+                } else {
+                    "BatteryLowAlert | $batteryPct% (Threshold ${settings.lowBatteryThreshold}%)"
+                }
+                container.telemetryManager.triggerTelemetry(
+                    remarks = remarks,
+                    sosFlag = isCriticalSos
+                )
+            }
         }
     }
 

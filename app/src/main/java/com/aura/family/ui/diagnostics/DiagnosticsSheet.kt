@@ -537,10 +537,25 @@ fun DiagnosticsDialog(
                         )
                         DiagnosticRow(
                             label = "Low Battery Latch",
-                            value = if (settings.lowBatteryTriggered) {
-                                "Triggered (resets > ${settings.lowBatteryThreshold + 2}%)"
+                            value = if (settings.lastLowBatteryAlertPct >= 0) {
+                                "Alerted at ${settings.lastLowBatteryAlertPct}% (every drop; SOS < 10%, resets > ${(settings.lowBatteryThreshold + 2).coerceAtMost(99)}%)"
                             } else {
-                                "Armed (≤ ${settings.lowBatteryThreshold}%)"
+                                "Armed (≤ ${settings.lowBatteryThreshold}%; SOS < 10%)"
+                            }
+                        )
+                        DiagnosticRow(
+                            label = "Daily Reminders",
+                            value = if (settings.dailyReminderEnabled) {
+                                String.format(
+                                    Locale.US,
+                                    "%02d:%02d & %02d:%02d",
+                                    settings.dailyReminder1Hour,
+                                    settings.dailyReminder1Minute,
+                                    settings.dailyReminder2Hour,
+                                    settings.dailyReminder2Minute
+                                )
+                            } else {
+                                "Disabled"
                             }
                         )
                         DiagnosticRow(

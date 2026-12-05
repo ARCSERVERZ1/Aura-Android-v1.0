@@ -27,6 +27,7 @@ data class AuraSettings(
     val isLowBatteryEnabled: Boolean = true,
     val lowBatteryThreshold: Int = 20,
     val lowBatteryTriggered: Boolean = false,
+    val lastLowBatteryAlertPct: Int = -1,
     val isSim1TriggerEnabled: Boolean = true,
     val sim1ThresholdDbm: Int = -105,
     val sim1LastTriggerMs: Long = 0L,
@@ -35,7 +36,13 @@ data class AuraSettings(
     val sim2LastTriggerMs: Long = 0L,
     val isPeriodicEnabled: Boolean = true,
     val periodicIntervalMinutes: Int = 60,
-    val lastTelemetrySummary: String = ""
+    val lastTelemetrySummary: String = "",
+    val dailyReminderEnabled: Boolean = true,
+    val dailyReminder1Hour: Int = 10,
+    val dailyReminder1Minute: Int = 0,
+    val dailyReminder2Hour: Int = 22,
+    val dailyReminder2Minute: Int = 0,
+    val dailyReminderMessage: String = AuraPreferencesRepository.DEFAULT_DAILY_REMINDER_MESSAGE
 ) {
     val effectiveHomeUrl: String
         get() = NetworkModule.buildHomeUrl(baseUrl, homeEndpoint)
@@ -53,6 +60,7 @@ class AuraPreferencesRepository(private val context: Context) {
         val LOW_BATTERY_ENABLED = booleanPreferencesKey("low_battery_enabled")
         val LOW_BATTERY_THRESHOLD = intPreferencesKey("low_battery_threshold")
         val LOW_BATTERY_TRIGGERED = booleanPreferencesKey("low_battery_triggered")
+        val LAST_LOW_BATTERY_ALERT_PCT = intPreferencesKey("last_low_battery_alert_pct")
 
         val SIM1_TRIGGER_ENABLED = booleanPreferencesKey("sim1_trigger_enabled")
         val SIM1_THRESHOLD_DBM = intPreferencesKey("sim1_threshold_dbm")
@@ -66,6 +74,13 @@ class AuraPreferencesRepository(private val context: Context) {
         val PERIODIC_INTERVAL_MINUTES = intPreferencesKey("periodic_interval_minutes")
 
         val LAST_TELEMETRY_SUMMARY = stringPreferencesKey("last_telemetry_summary")
+
+        val DAILY_REMINDER_ENABLED = booleanPreferencesKey("daily_reminder_enabled")
+        val DAILY_REMINDER_1_HOUR = intPreferencesKey("daily_reminder_1_hour")
+        val DAILY_REMINDER_1_MINUTE = intPreferencesKey("daily_reminder_1_minute")
+        val DAILY_REMINDER_2_HOUR = intPreferencesKey("daily_reminder_2_hour")
+        val DAILY_REMINDER_2_MINUTE = intPreferencesKey("daily_reminder_2_minute")
+        val DAILY_REMINDER_MESSAGE = stringPreferencesKey("daily_reminder_message")
     }
 
     val settingsFlow: Flow<AuraSettings> = context.auraDataStore.data
@@ -84,8 +99,9 @@ class AuraPreferencesRepository(private val context: Context) {
                 isOnboardingCompleted = prefs[Keys.ONBOARDING_COMPLETED] ?: false,
                 isPrivacyModeEnabled = prefs[Keys.PRIVACY_MODE_ENABLED] ?: false,
                 isLowBatteryEnabled = prefs[Keys.LOW_BATTERY_ENABLED] ?: true,
-                lowBatteryThreshold = (prefs[Keys.LOW_BATTERY_THRESHOLD] ?: 20).coerceIn(5, 50),
+                lowBatteryThreshold = (prefs[Keys.LOW_BATTERY_THRESHOLD] ?: 20).coerceIn(1, 99),
                 lowBatteryTriggered = prefs[Keys.LOW_BATTERY_TRIGGERED] ?: false,
+                lastLowBatteryAlertPct = prefs[Keys.LAST_LOW_BATTERY_ALERT_PCT] ?: -1,
                 isSim1TriggerEnabled = prefs[Keys.SIM1_TRIGGER_ENABLED] ?: true,
                 sim1ThresholdDbm = (prefs[Keys.SIM1_THRESHOLD_DBM] ?: -105).coerceIn(-120, -50),
                 sim1LastTriggerMs = prefs[Keys.SIM1_LAST_TRIGGER_MS] ?: 0L,
@@ -94,7 +110,15 @@ class AuraPreferencesRepository(private val context: Context) {
                 sim2LastTriggerMs = prefs[Keys.SIM2_LAST_TRIGGER_MS] ?: 0L,
                 isPeriodicEnabled = prefs[Keys.PERIODIC_ENABLED] ?: true,
                 periodicIntervalMinutes = (prefs[Keys.PERIODIC_INTERVAL_MINUTES] ?: 60).coerceAtLeast(1),
-                lastTelemetrySummary = prefs[Keys.LAST_TELEMETRY_SUMMARY] ?: ""
+                lastTelemetrySummary = prefs[Keys.LAST_TELEMETRY_SUMMARY] ?: "",
+                dailyReminderEnabled = prefs[Keys.DAILY_REMINDER_ENABLED] ?: true,
+                dailyReminder1Hour = (prefs[Keys.DAILY_REMINDER_1_HOUR] ?: 10).coerceIn(0, 23),
+                dailyReminder1Minute = (prefs[Keys.DAILY_REMINDER_1_MINUTE] ?: 0).coerceIn(0, 59),
+                dailyReminder2Hour = (prefs[Keys.DAILY_REMINDER_2_HOUR] ?: 22).coerceIn(0, 23),
+                dailyReminder2Minute = (prefs[Keys.DAILY_REMINDER_2_MINUTE] ?: 0).coerceIn(0, 59),
+                dailyReminderMessage = prefs[Keys.DAILY_REMINDER_MESSAGE]
+                    ?.takeIf { it.isNotBlank() }
+                    ?: DEFAULT_DAILY_REMINDER_MESSAGE
             )
         }
 
@@ -119,6 +143,24 @@ class AuraPreferencesRepository(private val context: Context) {
         }
     }
 
+    suspend fun saveDailyReminderSettings(
+        enabled: Boolean,
+        hour1: Int,
+        minute1: Int,
+        hour2: Int,
+        minute2: Int,
+        message: String
+    ) {
+        context.auraDataStore.edit { prefs ->
+            prefs[Keys.DAILY_REMINDER_ENABLED] = enabled
+            prefs[Keys.DAILY_REMINDER_1_HOUR] = hour1.coerceIn(0, 23)
+            prefs[Keys.DAILY_REMINDER_1_MINUTE] = minute1.coerceIn(0, 59)
+            prefs[Keys.DAILY_REMINDER_2_HOUR] = hour2.coerceIn(0, 23)
+            prefs[Keys.DAILY_REMINDER_2_MINUTE] = minute2.coerceIn(0, 59)
+            prefs[Keys.DAILY_REMINDER_MESSAGE] = message.trim().ifBlank { DEFAULT_DAILY_REMINDER_MESSAGE }
+        }
+    }
+
     suspend fun setPrivacyMode(enabled: Boolean) {
         context.auraDataStore.edit { prefs ->
             prefs[Keys.PRIVACY_MODE_ENABLED] = enabled
@@ -135,6 +177,23 @@ class AuraPreferencesRepository(private val context: Context) {
     suspend fun setLowBatteryTriggered(triggered: Boolean) {
         context.auraDataStore.edit { prefs ->
             prefs[Keys.LOW_BATTERY_TRIGGERED] = triggered
+            if (!triggered) {
+                prefs[Keys.LAST_LOW_BATTERY_ALERT_PCT] = -1
+            }
+        }
+    }
+
+    suspend fun recordLowBatteryAlert(batteryPct: Int) {
+        context.auraDataStore.edit { prefs ->
+            prefs[Keys.LOW_BATTERY_TRIGGERED] = true
+            prefs[Keys.LAST_LOW_BATTERY_ALERT_PCT] = batteryPct.coerceIn(0, 100)
+        }
+    }
+
+    suspend fun resetLowBatteryAlert() {
+        context.auraDataStore.edit { prefs ->
+            prefs[Keys.LOW_BATTERY_TRIGGERED] = false
+            prefs[Keys.LAST_LOW_BATTERY_ALERT_PCT] = -1
         }
     }
 
@@ -172,5 +231,9 @@ class AuraPreferencesRepository(private val context: Context) {
         context.auraDataStore.edit { prefs ->
             prefs[Keys.LAST_TELEMETRY_SUMMARY] = summary
         }
+    }
+
+    companion object {
+        const val DEFAULT_DAILY_REMINDER_MESSAGE = "Aura Time! what's on your mind"
     }
 }
