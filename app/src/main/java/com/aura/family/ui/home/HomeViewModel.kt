@@ -45,7 +45,7 @@ data class HomeUiState(
     val baseUrl: String get() = settings.baseUrl
     val homeUrl: String get() = settings.effectiveHomeUrl
     val isPrivacyModeEnabled: Boolean get() = settings.isPrivacyModeEnabled
-    val isLiveModeEnabled: Boolean get() = settings.liveModeEnabled && settings.mqttEnabled && !settings.isPrivacyModeEnabled
+    val isLiveModeEnabled: Boolean get() = settings.liveModeEnabled && !settings.isPrivacyModeEnabled
     val pendingQueueCount: Int get() = pendingItems.size
 }
 
@@ -56,7 +56,7 @@ class HomeViewModel(
     private val sentTelemetryDao: SentTelemetryDao,
     private val simSignalMonitor: SimSignalMonitor,
     private val telemetryManager: TelemetryManager,
-    mqttClientManager: MqttClientManager
+    private val mqttClientManager: MqttClientManager
 ) : ViewModel() {
 
     private val isSendingSos = MutableStateFlow(false)
@@ -121,19 +121,47 @@ class HomeViewModel(
                     _snackbarMessages.emit("Turn off Privacy Mode to start Live Mode")
                     return@launch
                 }
-                if (!current.mqttEnabled || !current.isMqttConfigured) {
-                    _snackbarMessages.emit("Enable MQTT and enter EMQX credentials in App Settings first")
-                    return@launch
-                }
                 AuraMonitoringService.start(context.applicationContext)
                 preferencesRepository.setLiveModeEnabled(true)
                 _snackbarMessages.emit(
-                    "Live Mode ON — streaming every ${current.liveIntervalSeconds}s (auto-stops in ${current.liveAutoStopMinutes}m)"
+                    "Live Mode ON — HTTPS POST every ${current.liveIntervalSeconds}s (${current.liveAutoStopMinutes}m max)"
                 )
             } else {
                 preferencesRepository.setLiveModeEnabled(false)
                 _snackbarMessages.emit("Live Mode stopped")
             }
+        }
+    }
+
+    fun refreshMqttTag() {
+        viewModelScope.launch {
+            val current = uiState.value.settings
+            val res = if (uiState.value.mqttDiagnostics.status == com.aura.family.telemetry.MqttConnectionStatus.CONNECTED) {
+                mqttClientManager.refreshConnectedTag()
+            } else {
+                mqttClientManager.testConnectionAndReadTag(
+                    host = current.mqttHost,
+                    port = current.mqttPort,
+                    username = current.mqttUsername,
+                    password = current.mqttPassword,
+                    triggerTopic = current.effectiveTriggerTopic
+                ).map { it.second }
+            }
+            res.onSuccess { raw ->
+                _snackbarMessages.emit(
+                    if (raw.isBlank()) "Connected — no retained message on ${current.effectiveTriggerTopic}"
+                    else "Loaded latest ${current.effectiveTriggerTopic} tag"
+                )
+            }.onFailure { err ->
+                _snackbarMessages.emit("Tag check failed: ${err.localizedMessage ?: err.javaClass.simpleName}")
+            }
+        }
+    }
+
+    fun clearMqttLogs() {
+        mqttClientManager.clearLogs()
+        viewModelScope.launch {
+            _snackbarMessages.emit("MQTT logs cleared")
         }
     }
 

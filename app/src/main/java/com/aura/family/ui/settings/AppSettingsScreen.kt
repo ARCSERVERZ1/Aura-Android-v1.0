@@ -130,7 +130,7 @@ fun AppSettingsScreen(
                         value = uiState.baseUrl,
                         onValueChange = viewModel::updateBaseUrl,
                         label = { Text("Main Website / Domain URL") },
-                        placeholder = { Text("https://familywebsite.com") },
+                        placeholder = { Text(AuraPreferencesRepository.DEFAULT_BASE_URL) },
                         leadingIcon = { Icon(Icons.Rounded.Public, contentDescription = null) },
                         isError = uiState.urlError != null,
                         supportingText = {
@@ -366,11 +366,11 @@ fun AppSettingsScreen(
                             )
                             Column {
                                 Text(
-                                    text = "EMQX Serverless MQTT & Live Mode",
+                                    text = "EMQX MQTT Trigger Tag (HTTPS Data)",
                                     style = MaterialTheme.typography.titleMedium
                                 )
                                 Text(
-                                    text = "TLS port 8883 · real-time stream & commands",
+                                    text = "Persistent TLS 8883 · keepAlive 60s · telemetry HTTPS-only",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -454,20 +454,40 @@ fun AppSettingsScreen(
                         modifier = Modifier.fillMaxWidth()
                     )
 
-                    OutlinedTextField(
-                        value = uiState.mqttTopicPrefix,
-                        onValueChange = viewModel::updateMqttTopicPrefix,
-                        label = { Text("Topic Prefix") },
-                        placeholder = { Text("aura") },
-                        supportingText = {
-                            Text("Base topic: ${uiState.mqttBaseTopicPreview}")
-                        },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(
-                            imeAction = ImeAction.Next
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = uiState.mqttTriggerTopic,
+                            onValueChange = viewModel::updateMqttTriggerTopic,
+                            label = { Text("Trigger Topic") },
+                            placeholder = { Text(AuraPreferencesRepository.DEFAULT_MQTT_TRIGGER_TOPIC) },
+                            supportingText = {
+                                Text("Single retained JSON tag")
+                            },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(
+                                imeAction = ImeAction.Next
+                            ),
+                            modifier = Modifier.weight(0.66f)
+                        )
+                        OutlinedTextField(
+                            value = uiState.mqttCheckIntervalSecText,
+                            onValueChange = viewModel::updateMqttCheckIntervalSecText,
+                            label = { Text("Check (s)") },
+                            placeholder = { Text("30") },
+                            supportingText = {
+                                Text("5–300 s")
+                            },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Number,
+                                imeAction = ImeAction.Next
+                            ),
+                            modifier = Modifier.weight(0.34f)
+                        )
+                    }
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -476,7 +496,7 @@ fun AppSettingsScreen(
                         OutlinedTextField(
                             value = uiState.liveIntervalSecText,
                             onValueChange = viewModel::updateLiveIntervalSecText,
-                            label = { Text("Live Interval (s)") },
+                            label = { Text("Live HTTPS (s)") },
                             placeholder = { Text("5") },
                             supportingText = { Text("Range: 2–300 s") },
                             singleLine = true,
@@ -502,11 +522,8 @@ fun AppSettingsScreen(
                     }
 
                     Text(
-                        text = "${uiState.mqttBaseTopicPreview}/telemetry (QoS 1)\n" +
-                            "${uiState.mqttBaseTopicPreview}/live (QoS 0)\n" +
-                            "${uiState.mqttBaseTopicPreview}/cmd (Subscribe · QoS 1)\n" +
-                            "${uiState.mqttBaseTopicPreview}/response (QoS 1)\n" +
-                            "${uiState.mqttBaseTopicPreview}/status (LWT · Retain)",
+                        text = "Topic: ${uiState.effectiveTriggerTopicPreview} (QoS 1 · Retained)\n" +
+                            "Matches target_user → clears tag (IN_PROGRESS) → HTTPS POST → updates status",
                         style = MaterialTheme.typography.labelSmall.copy(
                             fontFamily = FontFamily.Monospace
                         ),
@@ -514,7 +531,7 @@ fun AppSettingsScreen(
                     )
 
                     OutlinedButton(
-                        onClick = viewModel::testMqttConnection,
+                        onClick = viewModel::testMqttConnectionAndReadTag,
                         enabled = !uiState.isTestingMqtt && uiState.mqttHost.isNotBlank() &&
                             uiState.mqttUsername.isNotBlank() && uiState.mqttPassword.isNotBlank(),
                         shape = RoundedCornerShape(12.dp),
@@ -526,9 +543,9 @@ fun AppSettingsScreen(
                                 strokeWidth = 2.dp
                             )
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text("Testing TLS Connection...")
+                            Text("Connecting & Reading Tag...")
                         } else {
-                            Text("Test EMQX Connection")
+                            Text("Test Connection & Read Tag")
                         }
                     }
 
@@ -539,6 +556,30 @@ fun AppSettingsScreen(
                             color = if (uiState.mqttTestSuccess) SuccessEmerald else AlertCrimson,
                             fontWeight = FontWeight.Medium
                         )
+                    }
+
+                    if (uiState.mqttTagPreview.isNotBlank()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = "Current ${uiState.effectiveTriggerTopicPreview} Data",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            androidx.compose.material3.Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = DeepNavy,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = uiState.mqttTagPreview,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFamily = FontFamily.Monospace
+                                    ),
+                                    color = Color(0xFFE2E8F0),
+                                    modifier = Modifier.padding(10.dp)
+                                )
+                            }
+                        }
                     }
                 }
             }

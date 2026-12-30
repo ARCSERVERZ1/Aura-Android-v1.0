@@ -17,7 +17,11 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 
 sealed class TelemetryDispatchResult {
-    data class Sent(val endpointUrl: String, val timestamp: String) : TelemetryDispatchResult()
+    data class Sent(
+        val endpointUrl: String,
+        val timestamp: String,
+        val httpCode: Int = 200
+    ) : TelemetryDispatchResult()
     data class QueuedOffline(val reason: String) : TelemetryDispatchResult()
     data object BlockedByPrivacyMode : TelemetryDispatchResult()
     data object MissingBaseUrl : TelemetryDispatchResult()
@@ -29,8 +33,7 @@ class TelemetryManager(
     private val pendingTelemetryDao: PendingTelemetryDao,
     private val sentTelemetryDao: SentTelemetryDao,
     private val metricsCollector: DeviceMetricsCollector,
-    private val apiService: TelemetryApiService,
-    private val mqttClientManager: MqttClientManager? = null
+    private val apiService: TelemetryApiService
 ) {
 
     private val flushMutex = Mutex()
@@ -58,11 +61,7 @@ class TelemetryManager(
         )
         val payloadJson = payload.toJsonString()
 
-        // Mirror telemetry payload to EMQX Serverless MQTT (non-blocking, independent of HTTP)
-        if (settings.mqttEnabled && !settings.isPrivacyModeEnabled) {
-            mqttClientManager?.publishTelemetryAsync(payloadJson)
-        }
-
+        // Telemetry is strictly HTTPS-only (MQTT carries only control/status tags)
         return try {
             val body = payloadJson.toRequestBody(jsonMediaType)
             val response = apiService.postRawTelemetry(endpointUrl, body)
@@ -79,7 +78,11 @@ class TelemetryManager(
                 preferencesRepository.updateLastTelemetrySummary(
                     "Sent (${payload.remarks}) at ${payload.timestamp}"
                 )
-                TelemetryDispatchResult.Sent(endpointUrl = endpointUrl, timestamp = payload.timestamp)
+                TelemetryDispatchResult.Sent(
+                    endpointUrl = endpointUrl,
+                    timestamp = payload.timestamp,
+                    httpCode = response.code()
+                )
             } else {
                 queueOffline(endpointUrl, payloadJson, payload.remarks)
                 TelemetryDispatchResult.QueuedOffline("HTTP ${response.code()} — queued for retry")

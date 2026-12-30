@@ -90,6 +90,8 @@ fun DiagnosticsDialog(
     onClearSentHistory: () -> Unit,
     onRestartService: () -> Unit,
     onRefreshSignals: () -> Unit,
+    onRefreshMqttTag: () -> Unit,
+    onClearMqttLogs: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -293,7 +295,7 @@ fun DiagnosticsDialog(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "EMQX MQTT & Live Mode",
+                                text = "EMQX Trigger Tag (HTTPS Data)",
                                 style = MaterialTheme.typography.titleMedium
                             )
                             Text(
@@ -308,39 +310,27 @@ fun DiagnosticsDialog(
                             value = mqttDiagnostics.brokerUri.ifBlank { "ssl://${settings.mqttHost}:${settings.mqttPort}" }
                         )
                         DiagnosticRow(
-                            label = "Base Topic",
-                            value = mqttDiagnostics.baseTopic.ifBlank { settings.mqttBaseTopic }
+                            label = "Trigger Topic",
+                            value = mqttDiagnostics.triggerTopic.ifBlank { settings.effectiveTriggerTopic }
                         )
                         DiagnosticRow(
-                            label = "Topics",
-                            value = "/telemetry · /live · /cmd · /response"
+                            label = "Check Interval",
+                            value = "${settings.mqttCheckIntervalSeconds}s watchdog (keepAlive 60s)"
                         )
                         DiagnosticRow(
-                            label = "Live Mode",
+                            label = "Last Checked",
+                            value = formatEpoch(mqttDiagnostics.lastCheckedMs)
+                        )
+                        DiagnosticRow(
+                            label = "Handled Count",
+                            value = mqttDiagnostics.handledCount.toString()
+                        )
+                        DiagnosticRow(
+                            label = "Live Mode (HTTPS)",
                             value = if (mqttDiagnostics.liveModeActive) {
                                 "Active (${mqttDiagnostics.liveIntervalSeconds}s, ${liveRemainingSec}s left)"
                             } else {
                                 "Off"
-                            }
-                        )
-                        DiagnosticRow(
-                            label = "Published Count",
-                            value = mqttDiagnostics.publishedCount.toString()
-                        )
-                        DiagnosticRow(
-                            label = "Last Publish",
-                            value = if (mqttDiagnostics.lastPublishMs > 0L) {
-                                "${mqttDiagnostics.lastPublishTopic} @ ${formatEpoch(mqttDiagnostics.lastPublishMs)}"
-                            } else {
-                                "—"
-                            }
-                        )
-                        DiagnosticRow(
-                            label = "Last Command",
-                            value = if (mqttDiagnostics.lastCommandMs > 0L) {
-                                "${mqttDiagnostics.lastCommand} @ ${formatEpoch(mqttDiagnostics.lastCommandMs)}"
-                            } else {
-                                "—"
                             }
                         )
                         if (mqttDiagnostics.lastError.isNotBlank()) {
@@ -348,6 +338,104 @@ fun DiagnosticsDialog(
                                 label = "Last Error",
                                 value = mqttDiagnostics.lastError
                             )
+                        }
+
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Current Tag Data",
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                            OutlinedButton(
+                                onClick = onRefreshMqttTag,
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Icon(Icons.Rounded.Refresh, contentDescription = null)
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Read / Refresh Tag")
+                            }
+                        }
+
+                        Text(
+                            text = mqttDiagnostics.lastTagRawJson.ifBlank {
+                                "{ /* No retained message read yet — tap Read / Refresh Tag */ }"
+                            },
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = FontFamily.Monospace
+                            ),
+                            color = Color(0xFFE2E8F0),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(DeepNavy, RoundedCornerShape(8.dp))
+                                .padding(10.dp)
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Mobile MQTT Logs (${mqttDiagnostics.logs.size})",
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                            if (mqttDiagnostics.logs.isNotEmpty()) {
+                                TextButton(onClick = onClearMqttLogs) {
+                                    Text("Clear")
+                                }
+                            }
+                        }
+
+                        if (mqttDiagnostics.logs.isEmpty()) {
+                            Text(
+                                text = "No MQTT events logged yet.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else {
+                            mqttDiagnostics.logs.forEach { entry ->
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Text(
+                                                text = entry.event,
+                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                    fontFamily = FontFamily.Monospace
+                                                ),
+                                                fontWeight = FontWeight.Bold,
+                                                color = SoftTeal
+                                            )
+                                            Text(
+                                                text = formatEpoch(entry.timestampMs),
+                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                    fontFamily = FontFamily.Monospace
+                                                ),
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Text(
+                                            text = entry.detail,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }

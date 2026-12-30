@@ -200,6 +200,8 @@ fun HomeScreen(
             onClearSentHistory = viewModel::clearSentHistory,
             onRestartService = { viewModel.restartBackgroundService(context) },
             onRefreshSignals = viewModel::refreshSignals,
+            onRefreshMqttTag = viewModel::refreshMqttTag,
+            onClearMqttLogs = viewModel::clearMqttLogs,
             onDismiss = { showDiagnostics = false }
         )
     }
@@ -398,7 +400,7 @@ fun HomeScreen(
                             )
                             Text(
                                 text = if (uiState.isLiveModeEnabled) {
-                                    "Streaming every ${uiState.settings.liveIntervalSeconds}s"
+                                    "HTTPS POST every ${uiState.settings.liveIntervalSeconds}s"
                                 } else {
                                     "Off · MQTT ${uiState.mqttDiagnostics.status.name}"
                                 },

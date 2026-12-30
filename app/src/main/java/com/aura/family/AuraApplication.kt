@@ -49,8 +49,7 @@ class AppContainer(context: Context) {
             pendingTelemetryDao = database.pendingTelemetryDao(),
             sentTelemetryDao = database.sentTelemetryDao(),
             metricsCollector = deviceMetricsCollector,
-            apiService = NetworkModule.telemetryApiService,
-            mqttClientManager = mqttClientManager
+            apiService = NetworkModule.telemetryApiService
         )
     }
 }

@@ -197,7 +197,7 @@ fun OnboardingScreen(
                         value = uiState.baseUrl,
                         onValueChange = viewModel::updateBaseUrl,
                         label = { Text("Family Portal URL (Optional)") },
-                        placeholder = { Text("https://familywebsite.com") },
+                        placeholder = { Text("https://auraengine.pythonanywhere.com") },
                         leadingIcon = { Icon(Icons.Rounded.Public, contentDescription = null) },
                         isError = uiState.urlError != null,
                         supportingText = {

@@ -21,9 +21,10 @@ import androidx.core.content.ContextCompat
 import com.aura.family.AuraApplication
 import com.aura.family.MainActivity
 import com.aura.family.R
-import com.aura.family.telemetry.MqttCommand
+import com.aura.family.telemetry.MqttClientManager
+import com.aura.family.telemetry.MqttTriggerTag
 import com.aura.family.telemetry.SimSignalMonitor
-import org.json.JSONObject
+import com.aura.family.telemetry.TelemetryDispatchResult
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -40,6 +41,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 
 data class ServiceDiagnosticsState(
     val isRunning: Boolean = false,
@@ -57,6 +59,7 @@ class AuraMonitoringService : Service() {
     private var batteryReceiverRegistered = false
     private var shortIntervalJob: Job? = null
     private var liveModeJob: Job? = null
+    private var mqttWatchdogJob: Job? = null
 
     private val batteryReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -114,6 +117,7 @@ class AuraMonitoringService : Service() {
     override fun onDestroy() {
         shortIntervalJob?.cancel()
         liveModeJob?.cancel()
+        mqttWatchdogJob?.cancel()
         if (batteryReceiverRegistered) {
             try {
                 unregisterReceiver(batteryReceiver)
@@ -123,7 +127,7 @@ class AuraMonitoringService : Service() {
         }
         val container = (application as AuraApplication).container
         container.simSignalMonitor.stopMonitoring()
-        container.mqttClientManager.setCommandListener(null)
+        container.mqttClientManager.setTagListener(null)
         kotlinx.coroutines.runBlocking {
             container.mqttClientManager.disconnect()
         }
@@ -269,22 +273,24 @@ class AuraMonitoringService : Service() {
         val port: Int,
         val username: String,
         val password: String,
-        val topicPrefix: String,
+        val triggerTopic: String,
         val userName: String
     )
+
+    private val mqttTagMutex = kotlinx.coroutines.sync.Mutex()
 
     private fun observeMqttAndLiveMode() {
         val container = (application as AuraApplication).container
         val prefsRepo = container.preferencesRepository
         val mqttManager = container.mqttClientManager
 
-        mqttManager.setCommandListener { command ->
+        mqttManager.setTagListener { tag ->
             serviceScope.launch {
-                handleMqttCommand(command)
+                handleIncomingTriggerTag(tag)
             }
         }
 
-        // Sync MQTT broker connection whenever credentials, host, userName, or Privacy Mode change
+        // Sync single persistent TLS connection whenever config, userName, or Privacy Mode changes
         serviceScope.launch {
             prefsRepo.settingsFlow
                 .map {
@@ -295,7 +301,7 @@ class AuraMonitoringService : Service() {
                         port = it.mqttPort,
                         username = it.mqttUsername,
                         password = it.mqttPassword,
-                        topicPrefix = it.mqttTopicPrefix,
+                        triggerTopic = it.effectiveTriggerTopic,
                         userName = it.userName
                     )
                 }
@@ -306,12 +312,39 @@ class AuraMonitoringService : Service() {
                 }
         }
 
-        // Observe Live Mode toggle + Privacy Mode + MQTT enabled state
+        // Battery-friendly X-second in-memory tag & connection health watchdog (zero polling reconnects)
         serviceScope.launch {
             prefsRepo.settingsFlow
                 .map {
                     Triple(
-                        it.liveModeEnabled && it.mqttEnabled && !it.isPrivacyModeEnabled,
+                        it.mqttEnabled && !it.isPrivacyModeEnabled && it.isMqttConfigured,
+                        it.mqttCheckIntervalSeconds,
+                        it.effectiveTriggerTopic
+                    )
+                }
+                .distinctUntilChanged()
+                .collectLatest { (active, checkIntervalSec, _) ->
+                    mqttWatchdogJob?.cancel()
+                    if (!active) return@collectLatest
+                    val delayMs = checkIntervalSec.coerceIn(5, 300) * 1_000L
+                    mqttWatchdogJob = serviceScope.launch {
+                        while (isActive) {
+                            delay(delayMs)
+                            val latest = prefsRepo.settingsFlow.first()
+                            if (latest.isPrivacyModeEnabled || !latest.mqttEnabled) break
+                            mqttManager.syncConnection(latest)
+                            mqttManager.evaluateCurrentTagNow()
+                        }
+                    }
+                }
+        }
+
+        // Observe HTTPS-only Live Mode toggle (independent of MQTT payload)
+        serviceScope.launch {
+            prefsRepo.settingsFlow
+                .map {
+                    Triple(
+                        it.liveModeEnabled && !it.isPrivacyModeEnabled,
                         it.liveIntervalSeconds,
                         it.liveAutoStopMinutes
                     )
@@ -321,87 +354,148 @@ class AuraMonitoringService : Service() {
                     if (shouldStream) {
                         startLiveStreamLoop(intervalSec, durationMin)
                     } else {
-                        stopLiveStreamLoop(publishPresence = true)
+                        stopLiveStreamLoop()
                     }
                 }
         }
     }
 
-    private suspend fun handleMqttCommand(command: MqttCommand) {
+    private suspend fun handleIncomingTriggerTag(tag: MqttTriggerTag) = mqttTagMutex.withLock {
         val container = (application as AuraApplication).container
         val prefsRepo = container.preferencesRepository
         val mqttManager = container.mqttClientManager
         val settings = prefsRepo.settingsFlow.first()
 
-        when (command) {
-            is MqttCommand.Ping -> {
-                val reply = JSONObject().apply {
-                    command.requestId?.let { put("request_id", it) }
-                    put("status", if (settings.isPrivacyModeEnabled) "PRIVACY_MODE" else "PONG")
-                    put("online", true)
-                    put("live_mode", mqttManager.diagnosticsState.value.liveModeActive)
-                    put("timestamp_ms", System.currentTimeMillis())
-                }.toString()
-                mqttManager.publishResponseAsync(reply)
-            }
+        val currentUser = settings.userName.trim()
+        if (currentUser.isBlank()) return@withLock
+        if (!tag.targetUser.equals(currentUser, ignoreCase = true)) {
+            return@withLock
+        }
 
-            is MqttCommand.GetTelemetry -> {
-                if (settings.isPrivacyModeEnabled) {
-                    val blocked = JSONObject().apply {
-                        command.requestId?.let { put("request_id", it) }
-                        put("status", "BLOCKED_PRIVACY_MODE")
-                        put("timestamp_ms", System.currentTimeMillis())
-                    }.toString()
-                    mqttManager.publishResponseAsync(blocked)
-                    return
-                }
-                val payload = container.deviceMetricsCollector.collectPayload(
-                    username = settings.userName,
-                    remarks = "MqttRequest | OnDemand",
-                    sosFlag = false
-                )
-                val responseObj = JSONObject(payload.toJsonString()).apply {
-                    command.requestId?.let { put("request_id", it) }
-                    put("response_status", "OK")
-                }
-                mqttManager.publishResponseAsync(responseObj.toString())
-            }
+        val reqSend = tag.requestSend.ifBlank { MqttClientManager.isoNow() }
+        val requestKey = "${currentUser.lowercase()}|$reqSend"
+        if (settings.lastMqttRequestKey == requestKey) {
+            return@withLock
+        }
 
-            is MqttCommand.StartLive -> {
-                if (settings.isPrivacyModeEnabled) {
-                    val blocked = JSONObject().apply {
-                        command.requestId?.let { put("request_id", it) }
-                        put("status", "BLOCKED_PRIVACY_MODE")
-                        put("timestamp_ms", System.currentTimeMillis())
-                    }.toString()
-                    mqttManager.publishResponseAsync(blocked)
-                    return
-                }
-                val intervalSec = (command.intervalSeconds ?: settings.liveIntervalSeconds).coerceIn(2, 300)
-                val durationMin = (command.durationMinutes ?: settings.liveAutoStopMinutes).coerceIn(1, 120)
-                prefsRepo.setLiveModeEnabled(true)
-                startLiveStreamLoop(intervalSec, durationMin)
-                val ack = JSONObject().apply {
-                    command.requestId?.let { put("request_id", it) }
-                    put("status", "LIVE_STARTED")
-                    put("interval_sec", intervalSec)
-                    put("duration_min", durationMin)
-                    put("timestamp_ms", System.currentTimeMillis())
-                }.toString()
-                mqttManager.publishResponseAsync(ack)
-            }
-
-            is MqttCommand.StopLive -> {
+        // Optional action override on the same tag: ONCE (default), START_LIVE, STOP_LIVE
+        when (tag.action.uppercase()) {
+            "STOP_LIVE" -> {
+                prefsRepo.saveLastMqttRequestKey(requestKey)
                 prefsRepo.setLiveModeEnabled(false)
-                stopLiveStreamLoop(publishPresence = true)
-                val ack = JSONObject().apply {
-                    command.requestId?.let { put("request_id", it) }
-                    put("status", "LIVE_STOPPED")
-                    put("timestamp_ms", System.currentTimeMillis())
-                }.toString()
-                mqttManager.publishResponseAsync(ack)
+                stopLiveStreamLoop()
+                mqttManager.publishTagUpdate(
+                    updatedTag = MqttTriggerTag(
+                        targetUser = "",
+                        requestSend = "",
+                        lastRequestUser = currentUser,
+                        lastRequestSend = reqSend,
+                        lastRequestStatus = "LIVE_STOPPED",
+                        lastUpdatedAt = MqttClientManager.isoNow()
+                    ),
+                    guardRequestSend = tag.requestSend
+                )
+                return@withLock
+            }
+
+            "START_LIVE" -> {
+                prefsRepo.saveLastMqttRequestKey(requestKey)
+                if (settings.isPrivacyModeEnabled) {
+                    mqttManager.appendLog("BLOCKED_PRIVACY", "START_LIVE blocked for $currentUser")
+                    mqttManager.publishTagUpdate(
+                        updatedTag = MqttTriggerTag(
+                            targetUser = "",
+                            requestSend = "",
+                            lastRequestUser = currentUser,
+                            lastRequestSend = reqSend,
+                            lastRequestStatus = "BLOCKED_PRIVACY_MODE",
+                            lastUpdatedAt = MqttClientManager.isoNow()
+                        ),
+                        guardRequestSend = tag.requestSend
+                    )
+                    return@withLock
+                }
+                prefsRepo.setLiveModeEnabled(true)
+                startLiveStreamLoop(settings.liveIntervalSeconds, settings.liveAutoStopMinutes)
+                mqttManager.publishTagUpdate(
+                    updatedTag = MqttTriggerTag(
+                        targetUser = "",
+                        requestSend = "",
+                        lastRequestUser = currentUser,
+                        lastRequestSend = reqSend,
+                        lastRequestStatus = "LIVE_STARTED",
+                        lastUpdatedAt = MqttClientManager.isoNow()
+                    ),
+                    guardRequestSend = tag.requestSend
+                )
+                return@withLock
             }
         }
+
+        // Default action: ONCE — 2-step update (clear target -> HTTPS POST -> final status)
+        prefsRepo.saveLastMqttRequestKey(requestKey)
+
+        if (settings.isPrivacyModeEnabled) {
+            mqttManager.appendLog("BLOCKED_PRIVACY", "Skipped HTTPS request for $currentUser")
+            mqttManager.publishTagUpdate(
+                updatedTag = MqttTriggerTag(
+                    targetUser = "",
+                    requestSend = "",
+                    lastRequestUser = currentUser,
+                    lastRequestSend = reqSend,
+                    lastRequestStatus = "BLOCKED_PRIVACY_MODE",
+                    lastUpdatedAt = MqttClientManager.isoNow()
+                ),
+                guardRequestSend = tag.requestSend
+            )
+            return@withLock
+        }
+
+        mqttManager.appendLog("MATCHED", "$currentUser · req=$reqSend → sending HTTPS POST")
+
+        // Step 1: Clear target_user & mark IN_PROGRESS immediately
+        mqttManager.publishTagUpdate(
+            updatedTag = MqttTriggerTag(
+                targetUser = "",
+                requestSend = "",
+                lastRequestUser = currentUser,
+                lastRequestSend = reqSend,
+                lastRequestStatus = "IN_PROGRESS",
+                lastUpdatedAt = MqttClientManager.isoNow()
+            )
+        )
+
+        // Execute strictly HTTPS POST via existing TelemetryManager
+        val result = container.telemetryManager.triggerTelemetry(
+            remarks = "MqttRequest | $reqSend",
+            sosFlag = false
+        )
+
+        val (finalStatus, httpCode) = when (result) {
+            is TelemetryDispatchResult.Sent -> "SUCCESS" to result.httpCode
+            is TelemetryDispatchResult.QueuedOffline -> "QUEUED_OFFLINE" to null
+            TelemetryDispatchResult.BlockedByPrivacyMode -> "BLOCKED_PRIVACY_MODE" to null
+            TelemetryDispatchResult.MissingBaseUrl -> "FAILED" to null
+        }
+
+        mqttManager.appendLog(
+            "HTTPS_$finalStatus",
+            if (httpCode != null) "HTTP $httpCode ($currentUser)" else currentUser
+        )
+
+        // Step 2: Update final status with race-condition guard (never overwrite a newer target_user)
+        mqttManager.publishTagUpdate(
+            updatedTag = MqttTriggerTag(
+                targetUser = "",
+                requestSend = "",
+                lastRequestUser = currentUser,
+                lastRequestSend = reqSend,
+                lastRequestStatus = finalStatus,
+                lastHttpCode = httpCode,
+                lastUpdatedAt = MqttClientManager.isoNow()
+            ),
+            guardRequestSend = reqSend
+        )
     }
 
     private fun startLiveStreamLoop(intervalSeconds: Int, durationMinutes: Int) {
@@ -419,41 +513,35 @@ class AuraMonitoringService : Service() {
             intervalSeconds = safeIntervalSec,
             endsAtMs = endsAtMs
         )
-        mqttManager.publishPresenceAsync(online = true, liveMode = true)
+        mqttManager.appendLog("LIVE_ON", "HTTPS POST every ${safeIntervalSec}s (${safeDurationMin}m max)")
 
         liveModeJob = serviceScope.launch {
             while (isActive && System.currentTimeMillis() < endsAtMs) {
                 val settings = prefsRepo.settingsFlow.first()
-                if (settings.isPrivacyModeEnabled || !settings.mqttEnabled || !settings.liveModeEnabled) {
+                if (settings.isPrivacyModeEnabled || !settings.liveModeEnabled) {
                     break
                 }
-                val payload = container.deviceMetricsCollector.collectPayload(
-                    username = settings.userName,
-                    remarks = "LiveMode | ${safeIntervalSec}s",
+                container.telemetryManager.triggerTelemetry(
+                    remarks = "LiveMode | HTTPS ${safeIntervalSec}s",
                     sosFlag = false
                 )
-                mqttManager.publishLiveAsync(payload.toJsonString())
                 delay(safeIntervalSec * 1_000L)
             }
 
-            // Auto-stop once timer expires or privacy/mqtt turns off
             if (prefsRepo.settingsFlow.first().liveModeEnabled) {
                 prefsRepo.setLiveModeEnabled(false)
             }
             mqttManager.updateLiveModeDiagnostics(active = false, intervalSeconds = safeIntervalSec, endsAtMs = 0L)
-            mqttManager.publishPresenceAsync(online = true, liveMode = false)
+            mqttManager.appendLog("LIVE_OFF", "HTTPS live stream ended")
         }
     }
 
-    private fun stopLiveStreamLoop(publishPresence: Boolean) {
+    private fun stopLiveStreamLoop() {
         val mqttManager = (application as AuraApplication).container.mqttClientManager
         liveModeJob?.cancel()
         liveModeJob = null
         val currentInterval = mqttManager.diagnosticsState.value.liveIntervalSeconds
         mqttManager.updateLiveModeDiagnostics(active = false, intervalSeconds = currentInterval, endsAtMs = 0L)
-        if (publishPresence) {
-            mqttManager.publishPresenceAsync(online = true, liveMode = false)
-        }
     }
 
     private fun registerBatteryReceiver() {

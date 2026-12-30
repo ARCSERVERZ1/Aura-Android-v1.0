@@ -37,7 +37,7 @@ data class PermissionStatusState(
 
 data class OnboardingUiState(
     val userName: String = "",
-    val baseUrl: String = "",
+    val baseUrl: String = AuraPreferencesRepository.DEFAULT_BASE_URL,
     val nameError: String? = null,
     val urlError: String? = null,
     val permissions: PermissionStatusState = PermissionStatusState(),
