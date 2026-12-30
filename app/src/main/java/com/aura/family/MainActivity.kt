@@ -114,7 +114,8 @@ private fun AuraNavHost(
                     pendingTelemetryDao = container.database.pendingTelemetryDao(),
                     sentTelemetryDao = container.database.sentTelemetryDao(),
                     simSignalMonitor = container.simSignalMonitor,
-                    telemetryManager = container.telemetryManager
+                    telemetryManager = container.telemetryManager,
+                    mqttClientManager = container.mqttClientManager
                 )
             )
             HomeScreen(
@@ -132,7 +133,8 @@ private fun AuraNavHost(
             val vm: AppSettingsViewModel = viewModel(
                 factory = AppSettingsViewModel.Factory(
                     appContext = container.appContext,
-                    preferencesRepository = container.preferencesRepository
+                    preferencesRepository = container.preferencesRepository,
+                    mqttClientManager = container.mqttClientManager
                 )
             )
             AppSettingsScreen(

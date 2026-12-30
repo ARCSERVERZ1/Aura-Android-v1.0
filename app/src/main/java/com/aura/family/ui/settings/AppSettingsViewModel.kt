@@ -4,9 +4,11 @@ import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.aura.family.background.AuraMonitoringService
 import com.aura.family.background.DailyReminderReceiver
 import com.aura.family.data.preferences.AuraPreferencesRepository
 import com.aura.family.data.remote.NetworkModule
+import com.aura.family.telemetry.MqttClientManager
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -29,7 +31,19 @@ data class AppSettingsUiState(
     val dailyReminder1Minute: Int = 0,
     val dailyReminder2Hour: Int = 22,
     val dailyReminder2Minute: Int = 0,
-    val dailyReminderMessage: String = AuraPreferencesRepository.DEFAULT_DAILY_REMINDER_MESSAGE
+    val dailyReminderMessage: String = AuraPreferencesRepository.DEFAULT_DAILY_REMINDER_MESSAGE,
+    // EMQX Serverless MQTT & Live Mode settings
+    val mqttEnabled: Boolean = false,
+    val mqttHost: String = AuraPreferencesRepository.DEFAULT_MQTT_HOST,
+    val mqttPortText: String = AuraPreferencesRepository.DEFAULT_MQTT_PORT.toString(),
+    val mqttUsername: String = "",
+    val mqttPassword: String = "",
+    val mqttTopicPrefix: String = AuraPreferencesRepository.DEFAULT_MQTT_TOPIC_PREFIX,
+    val liveIntervalSecText: String = AuraPreferencesRepository.DEFAULT_LIVE_INTERVAL_SECONDS.toString(),
+    val liveAutoStopMinText: String = AuraPreferencesRepository.DEFAULT_LIVE_AUTO_STOP_MINUTES.toString(),
+    val isTestingMqtt: Boolean = false,
+    val mqttTestMessage: String? = null,
+    val mqttTestSuccess: Boolean = false
 ) {
     val homeUrlPreview: String
         get() = NetworkModule.buildHomeUrl(baseUrl, homeEndpoint)
@@ -38,11 +52,26 @@ data class AppSettingsUiState(
     val telemetryEndpointPreview: String
         get() = NetworkModule.buildTelemetryEndpoint(baseUrl)
             ?: "Enter a valid URL to preview Telemetry endpoint"
+
+    val mqttBaseTopicPreview: String
+        get() {
+            val userSeg = userName.trim().lowercase()
+                .replace(Regex("[^a-z0-9_-]"), "_")
+                .replace(Regex("_+"), "_")
+                .trim('_')
+                .ifBlank { "device" }
+            val prefix = mqttTopicPrefix.trim()
+                .trim('/')
+                .replace(Regex("[^a-zA-Z0-9_/-]"), "")
+                .ifBlank { AuraPreferencesRepository.DEFAULT_MQTT_TOPIC_PREFIX }
+            return "$prefix/$userSeg"
+        }
 }
 
 class AppSettingsViewModel(
     private val appContext: Context,
-    private val preferencesRepository: AuraPreferencesRepository
+    private val preferencesRepository: AuraPreferencesRepository,
+    private val mqttClientManager: MqttClientManager
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(AppSettingsUiState())
@@ -64,7 +93,15 @@ class AppSettingsViewModel(
                     dailyReminder1Minute = current.dailyReminder1Minute,
                     dailyReminder2Hour = current.dailyReminder2Hour,
                     dailyReminder2Minute = current.dailyReminder2Minute,
-                    dailyReminderMessage = current.dailyReminderMessage
+                    dailyReminderMessage = current.dailyReminderMessage,
+                    mqttEnabled = current.mqttEnabled,
+                    mqttHost = current.mqttHost,
+                    mqttPortText = current.mqttPort.toString(),
+                    mqttUsername = current.mqttUsername,
+                    mqttPassword = current.mqttPassword,
+                    mqttTopicPrefix = current.mqttTopicPrefix,
+                    liveIntervalSecText = current.liveIntervalSeconds.toString(),
+                    liveAutoStopMinText = current.liveAutoStopMinutes.toString()
                 )
             }
         }
@@ -120,6 +157,65 @@ class AppSettingsViewModel(
         }
     }
 
+    fun updateMqttEnabled(enabled: Boolean) {
+        _uiState.update { it.copy(mqttEnabled = enabled, mqttTestMessage = null) }
+    }
+
+    fun updateMqttHost(host: String) {
+        _uiState.update { it.copy(mqttHost = host, mqttTestMessage = null) }
+    }
+
+    fun updateMqttPortText(port: String) {
+        _uiState.update { it.copy(mqttPortText = port.filter { ch -> ch.isDigit() }, mqttTestMessage = null) }
+    }
+
+    fun updateMqttUsername(username: String) {
+        _uiState.update { it.copy(mqttUsername = username, mqttTestMessage = null) }
+    }
+
+    fun updateMqttPassword(password: String) {
+        _uiState.update { it.copy(mqttPassword = password, mqttTestMessage = null) }
+    }
+
+    fun updateMqttTopicPrefix(prefix: String) {
+        _uiState.update { it.copy(mqttTopicPrefix = prefix, mqttTestMessage = null) }
+    }
+
+    fun updateLiveIntervalSecText(value: String) {
+        _uiState.update { it.copy(liveIntervalSecText = value.filter { ch -> ch.isDigit() }) }
+    }
+
+    fun updateLiveAutoStopMinText(value: String) {
+        _uiState.update { it.copy(liveAutoStopMinText = value.filter { ch -> ch.isDigit() }) }
+    }
+
+    fun testMqttConnection() {
+        val current = _uiState.value
+        val port = current.mqttPortText.toIntOrNull() ?: AuraPreferencesRepository.DEFAULT_MQTT_PORT
+        viewModelScope.launch {
+            _uiState.update { it.copy(isTestingMqtt = true, mqttTestMessage = null) }
+            val result = mqttClientManager.testConnection(
+                host = current.mqttHost,
+                port = port,
+                username = current.mqttUsername,
+                password = current.mqttPassword
+            )
+            result.onSuccess { msg ->
+                _uiState.update {
+                    it.copy(isTestingMqtt = false, mqttTestSuccess = true, mqttTestMessage = msg)
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isTestingMqtt = false,
+                        mqttTestSuccess = false,
+                        mqttTestMessage = "Connection failed: ${err.localizedMessage ?: err.javaClass.simpleName}"
+                    )
+                }
+            }
+        }
+    }
+
     fun saveSettings() {
         val current = _uiState.value
         val trimmedName = current.userName.trim()
@@ -127,6 +223,12 @@ class AppSettingsViewModel(
         val normalizedEndpoint = NetworkModule.normalizeHomeEndpoint(current.homeEndpoint)
         val reminderMsg = current.dailyReminderMessage.trim()
             .ifBlank { AuraPreferencesRepository.DEFAULT_DAILY_REMINDER_MESSAGE }
+        val mqttPort = (current.mqttPortText.toIntOrNull() ?: AuraPreferencesRepository.DEFAULT_MQTT_PORT)
+            .coerceIn(1, 65535)
+        val liveIntervalSec = (current.liveIntervalSecText.toIntOrNull()
+            ?: AuraPreferencesRepository.DEFAULT_LIVE_INTERVAL_SECONDS).coerceIn(2, 300)
+        val liveAutoStopMin = (current.liveAutoStopMinText.toIntOrNull()
+            ?: AuraPreferencesRepository.DEFAULT_LIVE_AUTO_STOP_MINUTES).coerceIn(1, 120)
 
         var hasError = false
         var nameErr: String? = null
@@ -157,8 +259,21 @@ class AppSettingsViewModel(
                 minute2 = current.dailyReminder2Minute,
                 message = reminderMsg
             )
+            preferencesRepository.saveMqttSettings(
+                enabled = current.mqttEnabled,
+                host = current.mqttHost,
+                port = mqttPort,
+                username = current.mqttUsername,
+                password = current.mqttPassword,
+                topicPrefix = current.mqttTopicPrefix,
+                liveIntervalSeconds = liveIntervalSec,
+                liveAutoStopMinutes = liveAutoStopMin
+            )
             val updatedSettings = preferencesRepository.settingsFlow.first()
             DailyReminderReceiver.scheduleAll(appContext, updatedSettings)
+            if (updatedSettings.mqttEnabled) {
+                AuraMonitoringService.start(appContext)
+            }
 
             _uiState.update {
                 it.copy(
@@ -166,20 +281,28 @@ class AppSettingsViewModel(
                     baseUrl = normalizedUrl,
                     homeEndpoint = normalizedEndpoint,
                     dailyReminderMessage = reminderMsg,
+                    mqttPortText = mqttPort.toString(),
+                    liveIntervalSecText = liveIntervalSec.toString(),
+                    liveAutoStopMinText = liveAutoStopMin.toString(),
                     isSaving = false
                 )
             }
-            _savedEvents.emit("Settings & daily reminders saved")
+            _savedEvents.emit("Settings, reminders & MQTT saved")
         }
     }
 
     class Factory(
         private val appContext: Context,
-        private val preferencesRepository: AuraPreferencesRepository
+        private val preferencesRepository: AuraPreferencesRepository,
+        private val mqttClientManager: MqttClientManager
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return AppSettingsViewModel(appContext.applicationContext, preferencesRepository) as T
+            return AppSettingsViewModel(
+                appContext.applicationContext,
+                preferencesRepository,
+                mqttClientManager
+            ) as T
         }
     }
 }

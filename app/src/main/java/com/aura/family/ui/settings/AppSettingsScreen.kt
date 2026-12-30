@@ -22,10 +22,14 @@ import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.Sensors
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -44,7 +48,9 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -54,11 +60,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.size
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.aura.family.data.preferences.AuraPreferencesRepository
+import com.aura.family.ui.theme.AlertCrimson
 import com.aura.family.ui.theme.DeepNavy
 import com.aura.family.ui.theme.SoftTeal
+import com.aura.family.ui.theme.SuccessEmerald
 import kotlinx.coroutines.flow.collectLatest
 import java.util.Locale
 
@@ -71,6 +82,7 @@ fun AppSettingsScreen(
     val context = LocalContext.current
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
+    var showMqttPassword by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         viewModel.savedEvents.collectLatest { message ->
@@ -323,6 +335,210 @@ fun AppSettingsScreen(
                         ) {
                             Text("Test notification")
                         }
+                    }
+                }
+            }
+
+            // EMQX Serverless MQTT & Live Mode
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                shape = RoundedCornerShape(16.dp)
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Sensors,
+                                contentDescription = null,
+                                tint = SoftTeal
+                            )
+                            Column {
+                                Text(
+                                    text = "EMQX Serverless MQTT & Live Mode",
+                                    style = MaterialTheme.typography.titleMedium
+                                )
+                                Text(
+                                    text = "TLS port 8883 · real-time stream & commands",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Switch(
+                            checked = uiState.mqttEnabled,
+                            onCheckedChange = viewModel::updateMqttEnabled
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = uiState.mqttHost,
+                            onValueChange = viewModel::updateMqttHost,
+                            label = { Text("Broker Host") },
+                            placeholder = { Text(AuraPreferencesRepository.DEFAULT_MQTT_HOST) },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Uri,
+                                imeAction = ImeAction.Next
+                            ),
+                            modifier = Modifier.weight(0.7f)
+                        )
+                        OutlinedTextField(
+                            value = uiState.mqttPortText,
+                            onValueChange = viewModel::updateMqttPortText,
+                            label = { Text("TLS Port") },
+                            placeholder = { Text("8883") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Number,
+                                imeAction = ImeAction.Next
+                            ),
+                            modifier = Modifier.weight(0.3f)
+                        )
+                    }
+
+                    OutlinedTextField(
+                        value = uiState.mqttUsername,
+                        onValueChange = viewModel::updateMqttUsername,
+                        label = { Text("MQTT Username") },
+                        placeholder = { Text("Enter EMQX device username") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(
+                            imeAction = ImeAction.Next
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    OutlinedTextField(
+                        value = uiState.mqttPassword,
+                        onValueChange = viewModel::updateMqttPassword,
+                        label = { Text("MQTT Password") },
+                        placeholder = { Text("Stored on-device only") },
+                        singleLine = true,
+                        visualTransformation = if (showMqttPassword) {
+                            VisualTransformation.None
+                        } else {
+                            PasswordVisualTransformation()
+                        },
+                        trailingIcon = {
+                            IconButton(onClick = { showMqttPassword = !showMqttPassword }) {
+                                Icon(
+                                    imageVector = if (showMqttPassword) {
+                                        Icons.Rounded.VisibilityOff
+                                    } else {
+                                        Icons.Rounded.Visibility
+                                    },
+                                    contentDescription = if (showMqttPassword) "Hide password" else "Show password"
+                                )
+                            }
+                        },
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Password,
+                            imeAction = ImeAction.Next
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    OutlinedTextField(
+                        value = uiState.mqttTopicPrefix,
+                        onValueChange = viewModel::updateMqttTopicPrefix,
+                        label = { Text("Topic Prefix") },
+                        placeholder = { Text("aura") },
+                        supportingText = {
+                            Text("Base topic: ${uiState.mqttBaseTopicPreview}")
+                        },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(
+                            imeAction = ImeAction.Next
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = uiState.liveIntervalSecText,
+                            onValueChange = viewModel::updateLiveIntervalSecText,
+                            label = { Text("Live Interval (s)") },
+                            placeholder = { Text("5") },
+                            supportingText = { Text("Range: 2–300 s") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Number,
+                                imeAction = ImeAction.Next
+                            ),
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = uiState.liveAutoStopMinText,
+                            onValueChange = viewModel::updateLiveAutoStopMinText,
+                            label = { Text("Auto-Stop (min)") },
+                            placeholder = { Text("10") },
+                            supportingText = { Text("Range: 1–120 min") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Number,
+                                imeAction = ImeAction.Done
+                            ),
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    Text(
+                        text = "${uiState.mqttBaseTopicPreview}/telemetry (QoS 1)\n" +
+                            "${uiState.mqttBaseTopicPreview}/live (QoS 0)\n" +
+                            "${uiState.mqttBaseTopicPreview}/cmd (Subscribe · QoS 1)\n" +
+                            "${uiState.mqttBaseTopicPreview}/response (QoS 1)\n" +
+                            "${uiState.mqttBaseTopicPreview}/status (LWT · Retain)",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = FontFamily.Monospace
+                        ),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    OutlinedButton(
+                        onClick = viewModel::testMqttConnection,
+                        enabled = !uiState.isTestingMqtt && uiState.mqttHost.isNotBlank() &&
+                            uiState.mqttUsername.isNotBlank() && uiState.mqttPassword.isNotBlank(),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        if (uiState.isTestingMqtt) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Testing TLS Connection...")
+                        } else {
+                            Text("Test EMQX Connection")
+                        }
+                    }
+
+                    if (!uiState.mqttTestMessage.isNullOrBlank()) {
+                        Text(
+                            text = uiState.mqttTestMessage.orEmpty(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (uiState.mqttTestSuccess) SuccessEmerald else AlertCrimson,
+                            fontWeight = FontWeight.Medium
+                        )
                     }
                 }
             }

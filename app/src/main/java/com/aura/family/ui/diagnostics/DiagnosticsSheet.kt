@@ -62,6 +62,8 @@ import com.aura.family.data.local.SentTelemetryEntity
 import com.aura.family.data.preferences.AuraSettings
 import com.aura.family.data.remote.NetworkModule
 import com.aura.family.telemetry.DualSimStatus
+import com.aura.family.telemetry.MqttConnectionStatus
+import com.aura.family.telemetry.MqttDiagnosticsState
 import com.aura.family.ui.theme.AlertCrimson
 import com.aura.family.ui.theme.DeepNavy
 import com.aura.family.ui.theme.SoftTeal
@@ -77,6 +79,7 @@ import java.util.Locale
 fun DiagnosticsDialog(
     settings: AuraSettings,
     serviceDiagnostics: ServiceDiagnosticsState,
+    mqttDiagnostics: MqttDiagnosticsState,
     dualSimStatus: DualSimStatus,
     pendingItems: List<PendingTelemetryEntity>,
     sentHistory: List<SentTelemetryEntity>,
@@ -257,6 +260,94 @@ fun DiagnosticsDialog(
                                     Text("Exempt Battery")
                                 }
                             }
+                        }
+                    }
+                }
+
+                // 1b. EMQX Serverless MQTT & Live Mode
+                val mqttStatusColor = when (mqttDiagnostics.status) {
+                    MqttConnectionStatus.CONNECTED -> SuccessEmerald
+                    MqttConnectionStatus.CONNECTING -> WarningAmber
+                    MqttConnectionStatus.ERROR -> AlertCrimson
+                    MqttConnectionStatus.DISCONNECTED -> WarningAmber
+                    MqttConnectionStatus.DISABLED -> MaterialTheme.colorScheme.onSurfaceVariant
+                }
+                val liveRemainingSec = if (mqttDiagnostics.liveModeActive && mqttDiagnostics.liveEndsAtMs > 0L) {
+                    ((mqttDiagnostics.liveEndsAtMs - System.currentTimeMillis()) / 1_000L).coerceAtLeast(0L)
+                } else {
+                    0L
+                }
+
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    shape = RoundedCornerShape(16.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "EMQX MQTT & Live Mode",
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                            Text(
+                                text = mqttDiagnostics.status.name,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = mqttStatusColor
+                            )
+                        }
+
+                        DiagnosticRow(
+                            label = "Broker URI",
+                            value = mqttDiagnostics.brokerUri.ifBlank { "ssl://${settings.mqttHost}:${settings.mqttPort}" }
+                        )
+                        DiagnosticRow(
+                            label = "Base Topic",
+                            value = mqttDiagnostics.baseTopic.ifBlank { settings.mqttBaseTopic }
+                        )
+                        DiagnosticRow(
+                            label = "Topics",
+                            value = "/telemetry · /live · /cmd · /response"
+                        )
+                        DiagnosticRow(
+                            label = "Live Mode",
+                            value = if (mqttDiagnostics.liveModeActive) {
+                                "Active (${mqttDiagnostics.liveIntervalSeconds}s, ${liveRemainingSec}s left)"
+                            } else {
+                                "Off"
+                            }
+                        )
+                        DiagnosticRow(
+                            label = "Published Count",
+                            value = mqttDiagnostics.publishedCount.toString()
+                        )
+                        DiagnosticRow(
+                            label = "Last Publish",
+                            value = if (mqttDiagnostics.lastPublishMs > 0L) {
+                                "${mqttDiagnostics.lastPublishTopic} @ ${formatEpoch(mqttDiagnostics.lastPublishMs)}"
+                            } else {
+                                "—"
+                            }
+                        )
+                        DiagnosticRow(
+                            label = "Last Command",
+                            value = if (mqttDiagnostics.lastCommandMs > 0L) {
+                                "${mqttDiagnostics.lastCommand} @ ${formatEpoch(mqttDiagnostics.lastCommandMs)}"
+                            } else {
+                                "—"
+                            }
+                        )
+                        if (mqttDiagnostics.lastError.isNotBlank()) {
+                            DiagnosticRow(
+                                label = "Last Error",
+                                value = mqttDiagnostics.lastError
+                            )
                         }
                     }
                 }

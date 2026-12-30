@@ -21,7 +21,9 @@ import androidx.core.content.ContextCompat
 import com.aura.family.AuraApplication
 import com.aura.family.MainActivity
 import com.aura.family.R
+import com.aura.family.telemetry.MqttCommand
 import com.aura.family.telemetry.SimSignalMonitor
+import org.json.JSONObject
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -54,6 +56,7 @@ class AuraMonitoringService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var batteryReceiverRegistered = false
     private var shortIntervalJob: Job? = null
+    private var liveModeJob: Job? = null
 
     private val batteryReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -90,6 +93,7 @@ class AuraMonitoringService : Service() {
         startForegroundWithAppropriateTypes(isPrivacyMode = false)
         registerBatteryReceiver()
         observeSettingsAndRunLoop()
+        observeMqttAndLiveMode()
         startBackgroundSensorWatchdog()
         startSimSignalMonitoring()
     }
@@ -109,6 +113,7 @@ class AuraMonitoringService : Service() {
 
     override fun onDestroy() {
         shortIntervalJob?.cancel()
+        liveModeJob?.cancel()
         if (batteryReceiverRegistered) {
             try {
                 unregisterReceiver(batteryReceiver)
@@ -116,7 +121,12 @@ class AuraMonitoringService : Service() {
             }
             batteryReceiverRegistered = false
         }
-        (application as AuraApplication).container.simSignalMonitor.stopMonitoring()
+        val container = (application as AuraApplication).container
+        container.simSignalMonitor.stopMonitoring()
+        container.mqttClientManager.setCommandListener(null)
+        kotlinx.coroutines.runBlocking {
+            container.mqttClientManager.disconnect()
+        }
         _diagnosticsState.update {
             it.copy(isRunning = false, activeSchedulerMode = "Stopped")
         }
@@ -249,6 +259,200 @@ class AuraMonitoringService : Service() {
                         }
                     }
                 }
+        }
+    }
+
+    private data class MqttConnectionKey(
+        val enabled: Boolean,
+        val privacyMode: Boolean,
+        val host: String,
+        val port: Int,
+        val username: String,
+        val password: String,
+        val topicPrefix: String,
+        val userName: String
+    )
+
+    private fun observeMqttAndLiveMode() {
+        val container = (application as AuraApplication).container
+        val prefsRepo = container.preferencesRepository
+        val mqttManager = container.mqttClientManager
+
+        mqttManager.setCommandListener { command ->
+            serviceScope.launch {
+                handleMqttCommand(command)
+            }
+        }
+
+        // Sync MQTT broker connection whenever credentials, host, userName, or Privacy Mode change
+        serviceScope.launch {
+            prefsRepo.settingsFlow
+                .map {
+                    MqttConnectionKey(
+                        enabled = it.mqttEnabled,
+                        privacyMode = it.isPrivacyModeEnabled,
+                        host = it.mqttHost,
+                        port = it.mqttPort,
+                        username = it.mqttUsername,
+                        password = it.mqttPassword,
+                        topicPrefix = it.mqttTopicPrefix,
+                        userName = it.userName
+                    )
+                }
+                .distinctUntilChanged()
+                .collectLatest {
+                    val latest = prefsRepo.settingsFlow.first()
+                    mqttManager.syncConnection(latest)
+                }
+        }
+
+        // Observe Live Mode toggle + Privacy Mode + MQTT enabled state
+        serviceScope.launch {
+            prefsRepo.settingsFlow
+                .map {
+                    Triple(
+                        it.liveModeEnabled && it.mqttEnabled && !it.isPrivacyModeEnabled,
+                        it.liveIntervalSeconds,
+                        it.liveAutoStopMinutes
+                    )
+                }
+                .distinctUntilChanged()
+                .collectLatest { (shouldStream, intervalSec, durationMin) ->
+                    if (shouldStream) {
+                        startLiveStreamLoop(intervalSec, durationMin)
+                    } else {
+                        stopLiveStreamLoop(publishPresence = true)
+                    }
+                }
+        }
+    }
+
+    private suspend fun handleMqttCommand(command: MqttCommand) {
+        val container = (application as AuraApplication).container
+        val prefsRepo = container.preferencesRepository
+        val mqttManager = container.mqttClientManager
+        val settings = prefsRepo.settingsFlow.first()
+
+        when (command) {
+            is MqttCommand.Ping -> {
+                val reply = JSONObject().apply {
+                    command.requestId?.let { put("request_id", it) }
+                    put("status", if (settings.isPrivacyModeEnabled) "PRIVACY_MODE" else "PONG")
+                    put("online", true)
+                    put("live_mode", mqttManager.diagnosticsState.value.liveModeActive)
+                    put("timestamp_ms", System.currentTimeMillis())
+                }.toString()
+                mqttManager.publishResponseAsync(reply)
+            }
+
+            is MqttCommand.GetTelemetry -> {
+                if (settings.isPrivacyModeEnabled) {
+                    val blocked = JSONObject().apply {
+                        command.requestId?.let { put("request_id", it) }
+                        put("status", "BLOCKED_PRIVACY_MODE")
+                        put("timestamp_ms", System.currentTimeMillis())
+                    }.toString()
+                    mqttManager.publishResponseAsync(blocked)
+                    return
+                }
+                val payload = container.deviceMetricsCollector.collectPayload(
+                    username = settings.userName,
+                    remarks = "MqttRequest | OnDemand",
+                    sosFlag = false
+                )
+                val responseObj = JSONObject(payload.toJsonString()).apply {
+                    command.requestId?.let { put("request_id", it) }
+                    put("response_status", "OK")
+                }
+                mqttManager.publishResponseAsync(responseObj.toString())
+            }
+
+            is MqttCommand.StartLive -> {
+                if (settings.isPrivacyModeEnabled) {
+                    val blocked = JSONObject().apply {
+                        command.requestId?.let { put("request_id", it) }
+                        put("status", "BLOCKED_PRIVACY_MODE")
+                        put("timestamp_ms", System.currentTimeMillis())
+                    }.toString()
+                    mqttManager.publishResponseAsync(blocked)
+                    return
+                }
+                val intervalSec = (command.intervalSeconds ?: settings.liveIntervalSeconds).coerceIn(2, 300)
+                val durationMin = (command.durationMinutes ?: settings.liveAutoStopMinutes).coerceIn(1, 120)
+                prefsRepo.setLiveModeEnabled(true)
+                startLiveStreamLoop(intervalSec, durationMin)
+                val ack = JSONObject().apply {
+                    command.requestId?.let { put("request_id", it) }
+                    put("status", "LIVE_STARTED")
+                    put("interval_sec", intervalSec)
+                    put("duration_min", durationMin)
+                    put("timestamp_ms", System.currentTimeMillis())
+                }.toString()
+                mqttManager.publishResponseAsync(ack)
+            }
+
+            is MqttCommand.StopLive -> {
+                prefsRepo.setLiveModeEnabled(false)
+                stopLiveStreamLoop(publishPresence = true)
+                val ack = JSONObject().apply {
+                    command.requestId?.let { put("request_id", it) }
+                    put("status", "LIVE_STOPPED")
+                    put("timestamp_ms", System.currentTimeMillis())
+                }.toString()
+                mqttManager.publishResponseAsync(ack)
+            }
+        }
+    }
+
+    private fun startLiveStreamLoop(intervalSeconds: Int, durationMinutes: Int) {
+        val container = (application as AuraApplication).container
+        val prefsRepo = container.preferencesRepository
+        val mqttManager = container.mqttClientManager
+
+        liveModeJob?.cancel()
+        val safeIntervalSec = intervalSeconds.coerceIn(2, 300)
+        val safeDurationMin = durationMinutes.coerceIn(1, 120)
+        val endsAtMs = System.currentTimeMillis() + safeDurationMin * 60_000L
+
+        mqttManager.updateLiveModeDiagnostics(
+            active = true,
+            intervalSeconds = safeIntervalSec,
+            endsAtMs = endsAtMs
+        )
+        mqttManager.publishPresenceAsync(online = true, liveMode = true)
+
+        liveModeJob = serviceScope.launch {
+            while (isActive && System.currentTimeMillis() < endsAtMs) {
+                val settings = prefsRepo.settingsFlow.first()
+                if (settings.isPrivacyModeEnabled || !settings.mqttEnabled || !settings.liveModeEnabled) {
+                    break
+                }
+                val payload = container.deviceMetricsCollector.collectPayload(
+                    username = settings.userName,
+                    remarks = "LiveMode | ${safeIntervalSec}s",
+                    sosFlag = false
+                )
+                mqttManager.publishLiveAsync(payload.toJsonString())
+                delay(safeIntervalSec * 1_000L)
+            }
+
+            // Auto-stop once timer expires or privacy/mqtt turns off
+            if (prefsRepo.settingsFlow.first().liveModeEnabled) {
+                prefsRepo.setLiveModeEnabled(false)
+            }
+            mqttManager.updateLiveModeDiagnostics(active = false, intervalSeconds = safeIntervalSec, endsAtMs = 0L)
+            mqttManager.publishPresenceAsync(online = true, liveMode = false)
+        }
+    }
+
+    private fun stopLiveStreamLoop(publishPresence: Boolean) {
+        val mqttManager = (application as AuraApplication).container.mqttClientManager
+        liveModeJob?.cancel()
+        liveModeJob = null
+        val currentInterval = mqttManager.diagnosticsState.value.liveIntervalSeconds
+        mqttManager.updateLiveModeDiagnostics(active = false, intervalSeconds = currentInterval, endsAtMs = 0L)
+        if (publishPresence) {
+            mqttManager.publishPresenceAsync(online = true, liveMode = false)
         }
     }
 

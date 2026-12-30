@@ -2,12 +2,15 @@ package com.aura.family
 
 import android.app.Application
 import android.content.Context
+import android.provider.Settings
 import com.aura.family.data.local.AuraDatabase
 import com.aura.family.data.preferences.AuraPreferencesRepository
 import com.aura.family.data.remote.NetworkModule
 import com.aura.family.telemetry.DeviceMetricsCollector
+import com.aura.family.telemetry.MqttClientManager
 import com.aura.family.telemetry.SimSignalMonitor
 import com.aura.family.telemetry.TelemetryManager
+import java.util.UUID
 
 class AppContainer(context: Context) {
     val appContext: Context = context.applicationContext
@@ -31,6 +34,14 @@ class AppContainer(context: Context) {
         )
     }
 
+    val mqttClientManager: MqttClientManager by lazy {
+        val androidId = runCatching {
+            Settings.Secure.getString(appContext.contentResolver, Settings.Secure.ANDROID_ID)
+        }.getOrNull().orEmpty()
+        val suffix = androidId.ifBlank { UUID.randomUUID().toString().replace("-", "") }
+        MqttClientManager(deviceIdSuffix = suffix)
+    }
+
     val telemetryManager: TelemetryManager by lazy {
         TelemetryManager(
             context = appContext,
@@ -38,7 +49,8 @@ class AppContainer(context: Context) {
             pendingTelemetryDao = database.pendingTelemetryDao(),
             sentTelemetryDao = database.sentTelemetryDao(),
             metricsCollector = deviceMetricsCollector,
-            apiService = NetworkModule.telemetryApiService
+            apiService = NetworkModule.telemetryApiService,
+            mqttClientManager = mqttClientManager
         )
     }
 }

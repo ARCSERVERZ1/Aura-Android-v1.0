@@ -29,7 +29,8 @@ class TelemetryManager(
     private val pendingTelemetryDao: PendingTelemetryDao,
     private val sentTelemetryDao: SentTelemetryDao,
     private val metricsCollector: DeviceMetricsCollector,
-    private val apiService: TelemetryApiService
+    private val apiService: TelemetryApiService,
+    private val mqttClientManager: MqttClientManager? = null
 ) {
 
     private val flushMutex = Mutex()
@@ -56,6 +57,11 @@ class TelemetryManager(
             sosFlag = sosFlag
         )
         val payloadJson = payload.toJsonString()
+
+        // Mirror telemetry payload to EMQX Serverless MQTT (non-blocking, independent of HTTP)
+        if (settings.mqttEnabled && !settings.isPrivacyModeEnabled) {
+            mqttClientManager?.publishTelemetryAsync(payloadJson)
+        }
 
         return try {
             val body = payloadJson.toRequestBody(jsonMediaType)

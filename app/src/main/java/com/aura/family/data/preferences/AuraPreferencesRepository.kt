@@ -42,10 +42,40 @@ data class AuraSettings(
     val dailyReminder1Minute: Int = 0,
     val dailyReminder2Hour: Int = 22,
     val dailyReminder2Minute: Int = 0,
-    val dailyReminderMessage: String = AuraPreferencesRepository.DEFAULT_DAILY_REMINDER_MESSAGE
+    val dailyReminderMessage: String = AuraPreferencesRepository.DEFAULT_DAILY_REMINDER_MESSAGE,
+    // EMQX Serverless MQTT & Live Mode settings
+    val mqttEnabled: Boolean = false,
+    val mqttHost: String = AuraPreferencesRepository.DEFAULT_MQTT_HOST,
+    val mqttPort: Int = AuraPreferencesRepository.DEFAULT_MQTT_PORT,
+    val mqttUsername: String = "",
+    val mqttPassword: String = "",
+    val mqttTopicPrefix: String = AuraPreferencesRepository.DEFAULT_MQTT_TOPIC_PREFIX,
+    val liveModeEnabled: Boolean = false,
+    val liveIntervalSeconds: Int = AuraPreferencesRepository.DEFAULT_LIVE_INTERVAL_SECONDS,
+    val liveAutoStopMinutes: Int = AuraPreferencesRepository.DEFAULT_LIVE_AUTO_STOP_MINUTES
 ) {
     val effectiveHomeUrl: String
         get() = NetworkModule.buildHomeUrl(baseUrl, homeEndpoint)
+
+    val mqttUserSegment: String
+        get() = userName.trim().lowercase()
+            .replace(Regex("[^a-z0-9_-]"), "_")
+            .replace(Regex("_+"), "_")
+            .trim('_')
+            .ifBlank { "device" }
+
+    val mqttBaseTopic: String
+        get() {
+            val prefix = mqttTopicPrefix.trim()
+                .trim('/')
+                .replace(Regex("[^a-zA-Z0-9_/-]"), "")
+                .ifBlank { AuraPreferencesRepository.DEFAULT_MQTT_TOPIC_PREFIX }
+            return "$prefix/$mqttUserSegment"
+        }
+
+    val isMqttConfigured: Boolean
+        get() = mqttHost.isNotBlank() && mqttPort in 1..65535 &&
+            mqttUsername.isNotBlank() && mqttPassword.isNotBlank()
 }
 
 class AuraPreferencesRepository(private val context: Context) {
@@ -81,6 +111,16 @@ class AuraPreferencesRepository(private val context: Context) {
         val DAILY_REMINDER_2_HOUR = intPreferencesKey("daily_reminder_2_hour")
         val DAILY_REMINDER_2_MINUTE = intPreferencesKey("daily_reminder_2_minute")
         val DAILY_REMINDER_MESSAGE = stringPreferencesKey("daily_reminder_message")
+
+        val MQTT_ENABLED = booleanPreferencesKey("mqtt_enabled")
+        val MQTT_HOST = stringPreferencesKey("mqtt_host")
+        val MQTT_PORT = intPreferencesKey("mqtt_port")
+        val MQTT_USERNAME = stringPreferencesKey("mqtt_username")
+        val MQTT_PASSWORD = stringPreferencesKey("mqtt_password")
+        val MQTT_TOPIC_PREFIX = stringPreferencesKey("mqtt_topic_prefix")
+        val LIVE_MODE_ENABLED = booleanPreferencesKey("live_mode_enabled")
+        val LIVE_INTERVAL_SECONDS = intPreferencesKey("live_interval_seconds")
+        val LIVE_AUTO_STOP_MINUTES = intPreferencesKey("live_auto_stop_minutes")
     }
 
     val settingsFlow: Flow<AuraSettings> = context.auraDataStore.data
@@ -118,7 +158,19 @@ class AuraPreferencesRepository(private val context: Context) {
                 dailyReminder2Minute = (prefs[Keys.DAILY_REMINDER_2_MINUTE] ?: 0).coerceIn(0, 59),
                 dailyReminderMessage = prefs[Keys.DAILY_REMINDER_MESSAGE]
                     ?.takeIf { it.isNotBlank() }
-                    ?: DEFAULT_DAILY_REMINDER_MESSAGE
+                    ?: DEFAULT_DAILY_REMINDER_MESSAGE,
+                mqttEnabled = prefs[Keys.MQTT_ENABLED] ?: false,
+                mqttHost = prefs[Keys.MQTT_HOST]?.takeIf { it.isNotBlank() } ?: DEFAULT_MQTT_HOST,
+                mqttPort = (prefs[Keys.MQTT_PORT] ?: DEFAULT_MQTT_PORT).coerceIn(1, 65535),
+                mqttUsername = prefs[Keys.MQTT_USERNAME] ?: "",
+                mqttPassword = prefs[Keys.MQTT_PASSWORD] ?: "",
+                mqttTopicPrefix = prefs[Keys.MQTT_TOPIC_PREFIX]?.takeIf { it.isNotBlank() }
+                    ?: DEFAULT_MQTT_TOPIC_PREFIX,
+                liveModeEnabled = prefs[Keys.LIVE_MODE_ENABLED] ?: false,
+                liveIntervalSeconds = (prefs[Keys.LIVE_INTERVAL_SECONDS] ?: DEFAULT_LIVE_INTERVAL_SECONDS)
+                    .coerceIn(2, 300),
+                liveAutoStopMinutes = (prefs[Keys.LIVE_AUTO_STOP_MINUTES] ?: DEFAULT_LIVE_AUTO_STOP_MINUTES)
+                    .coerceIn(1, 120)
             )
         }
 
@@ -161,9 +213,48 @@ class AuraPreferencesRepository(private val context: Context) {
         }
     }
 
+    suspend fun saveMqttSettings(
+        enabled: Boolean,
+        host: String,
+        port: Int,
+        username: String,
+        password: String,
+        topicPrefix: String,
+        liveIntervalSeconds: Int,
+        liveAutoStopMinutes: Int
+    ) {
+        context.auraDataStore.edit { prefs ->
+            prefs[Keys.MQTT_ENABLED] = enabled
+            prefs[Keys.MQTT_HOST] = host.trim()
+                .removePrefix("ssl://")
+                .removePrefix("tcp://")
+                .removePrefix("wss://")
+                .removePrefix("ws://")
+                .substringBefore("/")
+                .ifBlank { DEFAULT_MQTT_HOST }
+            prefs[Keys.MQTT_PORT] = port.coerceIn(1, 65535)
+            prefs[Keys.MQTT_USERNAME] = username.trim()
+            prefs[Keys.MQTT_PASSWORD] = password
+            prefs[Keys.MQTT_TOPIC_PREFIX] = topicPrefix.trim()
+                .trim('/')
+                .ifBlank { DEFAULT_MQTT_TOPIC_PREFIX }
+            prefs[Keys.LIVE_INTERVAL_SECONDS] = liveIntervalSeconds.coerceIn(2, 300)
+            prefs[Keys.LIVE_AUTO_STOP_MINUTES] = liveAutoStopMinutes.coerceIn(1, 120)
+        }
+    }
+
+    suspend fun setLiveModeEnabled(enabled: Boolean) {
+        context.auraDataStore.edit { prefs ->
+            prefs[Keys.LIVE_MODE_ENABLED] = enabled
+        }
+    }
+
     suspend fun setPrivacyMode(enabled: Boolean) {
         context.auraDataStore.edit { prefs ->
             prefs[Keys.PRIVACY_MODE_ENABLED] = enabled
+            if (enabled) {
+                prefs[Keys.LIVE_MODE_ENABLED] = false
+            }
         }
     }
 
@@ -235,5 +326,10 @@ class AuraPreferencesRepository(private val context: Context) {
 
     companion object {
         const val DEFAULT_DAILY_REMINDER_MESSAGE = "Aura Time! what's on your mind"
+        const val DEFAULT_MQTT_HOST = "n5179195.ala.asia-southeast1.emqxsl.com"
+        const val DEFAULT_MQTT_PORT = 8883
+        const val DEFAULT_MQTT_TOPIC_PREFIX = "aura"
+        const val DEFAULT_LIVE_INTERVAL_SECONDS = 5
+        const val DEFAULT_LIVE_AUTO_STOP_MINUTES = 10
     }
 }

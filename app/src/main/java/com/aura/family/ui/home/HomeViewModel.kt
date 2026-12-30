@@ -15,6 +15,8 @@ import com.aura.family.data.local.SentTelemetryEntity
 import com.aura.family.data.preferences.AuraPreferencesRepository
 import com.aura.family.data.preferences.AuraSettings
 import com.aura.family.telemetry.DualSimStatus
+import com.aura.family.telemetry.MqttClientManager
+import com.aura.family.telemetry.MqttDiagnosticsState
 import com.aura.family.telemetry.SimSignalMonitor
 import com.aura.family.telemetry.TelemetryDispatchResult
 import com.aura.family.telemetry.TelemetryManager
@@ -33,6 +35,7 @@ data class HomeUiState(
     val pendingItems: List<PendingTelemetryEntity> = emptyList(),
     val sentHistory: List<SentTelemetryEntity> = emptyList(),
     val serviceDiagnostics: ServiceDiagnosticsState = ServiceDiagnosticsState(),
+    val mqttDiagnostics: MqttDiagnosticsState = MqttDiagnosticsState(),
     val dualSimStatus: DualSimStatus = DualSimStatus(),
     val periodicWorkState: WorkInfo.State? = null,
     val syncWorkState: WorkInfo.State? = null,
@@ -42,6 +45,7 @@ data class HomeUiState(
     val baseUrl: String get() = settings.baseUrl
     val homeUrl: String get() = settings.effectiveHomeUrl
     val isPrivacyModeEnabled: Boolean get() = settings.isPrivacyModeEnabled
+    val isLiveModeEnabled: Boolean get() = settings.liveModeEnabled && settings.mqttEnabled && !settings.isPrivacyModeEnabled
     val pendingQueueCount: Int get() = pendingItems.size
 }
 
@@ -51,7 +55,8 @@ class HomeViewModel(
     private val pendingTelemetryDao: PendingTelemetryDao,
     private val sentTelemetryDao: SentTelemetryDao,
     private val simSignalMonitor: SimSignalMonitor,
-    private val telemetryManager: TelemetryManager
+    private val telemetryManager: TelemetryManager,
+    mqttClientManager: MqttClientManager
 ) : ViewModel() {
 
     private val isSendingSos = MutableStateFlow(false)
@@ -60,9 +65,10 @@ class HomeViewModel(
         preferencesRepository.settingsFlow,
         pendingTelemetryDao.observeAllPending(),
         sentTelemetryDao.observeLastTen(),
-        AuraMonitoringService.diagnosticsState
-    ) { settings, pendingItems, sentHistory, serviceDiag ->
-        CoreState(settings, pendingItems, sentHistory, serviceDiag)
+        AuraMonitoringService.diagnosticsState,
+        mqttClientManager.diagnosticsState
+    ) { settings, pendingItems, sentHistory, serviceDiag, mqttDiag ->
+        CoreState(settings, pendingItems, sentHistory, serviceDiag, mqttDiag)
     }
 
     private val workAndSimFlow = combine(
@@ -80,6 +86,7 @@ class HomeViewModel(
             pendingItems = core.pendingItems,
             sentHistory = core.sentHistory,
             serviceDiagnostics = core.serviceDiag,
+            mqttDiagnostics = core.mqttDiag,
             dualSimStatus = extra.simStatus,
             periodicWorkState = extra.periodicState,
             syncWorkState = extra.syncState,
@@ -101,7 +108,31 @@ class HomeViewModel(
                 WorkScheduler.schedulePendingSync(context.applicationContext)
                 _snackbarMessages.emit("Privacy Mode disabled — safety monitoring active")
             } else {
-                _snackbarMessages.emit("Privacy Mode enabled — location sharing paused")
+                _snackbarMessages.emit("Privacy Mode enabled — location sharing & Live Mode paused")
+            }
+        }
+    }
+
+    fun toggleLiveMode(context: Context, enabled: Boolean) {
+        viewModelScope.launch {
+            val current = uiState.value.settings
+            if (enabled) {
+                if (current.isPrivacyModeEnabled) {
+                    _snackbarMessages.emit("Turn off Privacy Mode to start Live Mode")
+                    return@launch
+                }
+                if (!current.mqttEnabled || !current.isMqttConfigured) {
+                    _snackbarMessages.emit("Enable MQTT and enter EMQX credentials in App Settings first")
+                    return@launch
+                }
+                AuraMonitoringService.start(context.applicationContext)
+                preferencesRepository.setLiveModeEnabled(true)
+                _snackbarMessages.emit(
+                    "Live Mode ON — streaming every ${current.liveIntervalSeconds}s (auto-stops in ${current.liveAutoStopMinutes}m)"
+                )
+            } else {
+                preferencesRepository.setLiveModeEnabled(false)
+                _snackbarMessages.emit("Live Mode stopped")
             }
         }
     }
@@ -174,7 +205,8 @@ class HomeViewModel(
         val settings: AuraSettings,
         val pendingItems: List<PendingTelemetryEntity>,
         val sentHistory: List<SentTelemetryEntity>,
-        val serviceDiag: ServiceDiagnosticsState
+        val serviceDiag: ServiceDiagnosticsState,
+        val mqttDiag: MqttDiagnosticsState
     )
 
     private data class WorkSimState(
@@ -190,7 +222,8 @@ class HomeViewModel(
         private val pendingTelemetryDao: PendingTelemetryDao,
         private val sentTelemetryDao: SentTelemetryDao,
         private val simSignalMonitor: SimSignalMonitor,
-        private val telemetryManager: TelemetryManager
+        private val telemetryManager: TelemetryManager,
+        private val mqttClientManager: MqttClientManager
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -200,7 +233,8 @@ class HomeViewModel(
                 pendingTelemetryDao = pendingTelemetryDao,
                 sentTelemetryDao = sentTelemetryDao,
                 simSignalMonitor = simSignalMonitor,
-                telemetryManager = telemetryManager
+                telemetryManager = telemetryManager,
+                mqttClientManager = mqttClientManager
             ) as T
         }
     }

@@ -80,6 +80,7 @@ dependencies {
     implementation(libs.play.services.location)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.coroutines.play.services)
+    implementation(libs.paho.mqttv3)
 
     debugImplementation(libs.androidx.ui.tooling)
 }
