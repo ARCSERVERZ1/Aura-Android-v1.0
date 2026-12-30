@@ -266,18 +266,13 @@ fun DiagnosticsDialog(
                     }
                 }
 
-                // 1b. EMQX Serverless MQTT & Live Mode
+                // 1b. EMQX Serverless MQTT Tags (HTTPS telemetry + local notification)
                 val mqttStatusColor = when (mqttDiagnostics.status) {
                     MqttConnectionStatus.CONNECTED -> SuccessEmerald
                     MqttConnectionStatus.CONNECTING -> WarningAmber
                     MqttConnectionStatus.ERROR -> AlertCrimson
                     MqttConnectionStatus.DISCONNECTED -> WarningAmber
                     MqttConnectionStatus.DISABLED -> MaterialTheme.colorScheme.onSurfaceVariant
-                }
-                val liveRemainingSec = if (mqttDiagnostics.liveModeActive && mqttDiagnostics.liveEndsAtMs > 0L) {
-                    ((mqttDiagnostics.liveEndsAtMs - System.currentTimeMillis()) / 1_000L).coerceAtLeast(0L)
-                } else {
-                    0L
                 }
 
                 Card(
@@ -295,7 +290,7 @@ fun DiagnosticsDialog(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "EMQX Trigger Tag (HTTPS Data)",
+                                text = "EMQX MQTT Tags",
                                 style = MaterialTheme.typography.titleMedium
                             )
                             Text(
@@ -310,8 +305,12 @@ fun DiagnosticsDialog(
                             value = mqttDiagnostics.brokerUri.ifBlank { "ssl://${settings.mqttHost}:${settings.mqttPort}" }
                         )
                         DiagnosticRow(
-                            label = "Trigger Topic",
+                            label = "Telemetry Topic",
                             value = mqttDiagnostics.triggerTopic.ifBlank { settings.effectiveTriggerTopic }
+                        )
+                        DiagnosticRow(
+                            label = "Notification Topic",
+                            value = mqttDiagnostics.notificationTopic.ifBlank { settings.effectiveNotificationTopic }
                         )
                         DiagnosticRow(
                             label = "Check Interval",
@@ -322,16 +321,8 @@ fun DiagnosticsDialog(
                             value = formatEpoch(mqttDiagnostics.lastCheckedMs)
                         )
                         DiagnosticRow(
-                            label = "Handled Count",
-                            value = mqttDiagnostics.handledCount.toString()
-                        )
-                        DiagnosticRow(
-                            label = "Live Mode (HTTPS)",
-                            value = if (mqttDiagnostics.liveModeActive) {
-                                "Active (${mqttDiagnostics.liveIntervalSeconds}s, ${liveRemainingSec}s left)"
-                            } else {
-                                "Off"
-                            }
+                            label = "Requests / Alerts",
+                            value = "${mqttDiagnostics.handledCount} HTTPS / ${mqttDiagnostics.notificationsShownCount} shown"
                         )
                         if (mqttDiagnostics.lastError.isNotBlank()) {
                             DiagnosticRow(
@@ -348,7 +339,7 @@ fun DiagnosticsDialog(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "Current Tag Data",
+                                text = "Current Telemetry Tag",
                                 style = MaterialTheme.typography.labelLarge
                             )
                             OutlinedButton(
@@ -357,13 +348,32 @@ fun DiagnosticsDialog(
                             ) {
                                 Icon(Icons.Rounded.Refresh, contentDescription = null)
                                 Spacer(modifier = Modifier.width(4.dp))
-                                Text("Read / Refresh Tag")
+                                Text("Read / Refresh")
                             }
                         }
 
                         Text(
                             text = mqttDiagnostics.lastTagRawJson.ifBlank {
-                                "{ /* No retained message read yet — tap Read / Refresh Tag */ }"
+                                "{ /* No retained message read yet */ }"
+                            },
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = FontFamily.Monospace
+                            ),
+                            color = Color(0xFFE2E8F0),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(DeepNavy, RoundedCornerShape(8.dp))
+                                .padding(10.dp)
+                        )
+
+                        Text(
+                            text = "Current Notification Tag",
+                            style = MaterialTheme.typography.labelLarge
+                        )
+
+                        Text(
+                            text = mqttDiagnostics.lastNotificationRawJson.ifBlank {
+                                "{ /* No retained notification tag read yet */ }"
                             },
                             style = MaterialTheme.typography.labelSmall.copy(
                                 fontFamily = FontFamily.Monospace

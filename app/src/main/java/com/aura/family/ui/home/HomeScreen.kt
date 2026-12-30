@@ -39,7 +39,6 @@ import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Sensors
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Tune
@@ -363,65 +362,6 @@ fun HomeScreen(
                         colors = SwitchDefaults.colors(
                             checkedThumbColor = Color.White,
                             checkedTrackColor = WarningAmber
-                        )
-                    )
-                }
-
-                // Live Mode Switch inside Hamburger Drawer (keeps Home chrome minimal)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable {
-                            viewModel.toggleLiveMode(context, !uiState.isLiveModeEnabled)
-                        }
-                        .padding(horizontal = 24.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Sensors,
-                            contentDescription = null,
-                            tint = if (uiState.isLiveModeEnabled) {
-                                SoftTeal
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            }
-                        )
-                        Column {
-                            Text(
-                                text = "Live Mode",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = if (uiState.isLiveModeEnabled) {
-                                    "HTTPS POST every ${uiState.settings.liveIntervalSeconds}s"
-                                } else {
-                                    "Off · MQTT ${uiState.mqttDiagnostics.status.name}"
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (uiState.isLiveModeEnabled) {
-                                    SoftTeal
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                }
-                            )
-                        }
-                    }
-                    Switch(
-                        checked = uiState.isLiveModeEnabled,
-                        enabled = !uiState.isPrivacyModeEnabled,
-                        onCheckedChange = { checked ->
-                            viewModel.toggleLiveMode(context, checked)
-                        },
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = Color.White,
-                            checkedTrackColor = SoftTeal
                         )
                     )
                 }

@@ -32,20 +32,20 @@ data class AppSettingsUiState(
     val dailyReminder2Hour: Int = 22,
     val dailyReminder2Minute: Int = 0,
     val dailyReminderMessage: String = AuraPreferencesRepository.DEFAULT_DAILY_REMINDER_MESSAGE,
-    // EMQX Serverless MQTT control-tag & Live Mode settings
+    // EMQX Serverless MQTT tag settings (telemetry is strictly HTTPS-only)
     val mqttEnabled: Boolean = false,
     val mqttHost: String = AuraPreferencesRepository.DEFAULT_MQTT_HOST,
     val mqttPortText: String = AuraPreferencesRepository.DEFAULT_MQTT_PORT.toString(),
     val mqttUsername: String = "",
     val mqttPassword: String = "",
     val mqttTriggerTopic: String = AuraPreferencesRepository.DEFAULT_MQTT_TRIGGER_TOPIC,
+    val mqttNotificationTopic: String = AuraPreferencesRepository.DEFAULT_MQTT_NOTIFICATION_TOPIC,
     val mqttCheckIntervalSecText: String = AuraPreferencesRepository.DEFAULT_MQTT_CHECK_INTERVAL_SECONDS.toString(),
-    val liveIntervalSecText: String = AuraPreferencesRepository.DEFAULT_LIVE_INTERVAL_SECONDS.toString(),
-    val liveAutoStopMinText: String = AuraPreferencesRepository.DEFAULT_LIVE_AUTO_STOP_MINUTES.toString(),
     val isTestingMqtt: Boolean = false,
     val mqttTestMessage: String? = null,
     val mqttTestSuccess: Boolean = false,
-    val mqttTagPreview: String = ""
+    val mqttTagPreview: String = "",
+    val mqttNotificationTagPreview: String = ""
 ) {
     val homeUrlPreview: String
         get() = NetworkModule.buildHomeUrl(baseUrl, homeEndpoint)
@@ -58,6 +58,10 @@ data class AppSettingsUiState(
     val effectiveTriggerTopicPreview: String
         get() = mqttTriggerTopic.trim().trim('/')
             .ifBlank { AuraPreferencesRepository.DEFAULT_MQTT_TRIGGER_TOPIC }
+
+    val effectiveNotificationTopicPreview: String
+        get() = mqttNotificationTopic.trim().trim('/')
+            .ifBlank { AuraPreferencesRepository.DEFAULT_MQTT_NOTIFICATION_TOPIC }
 }
 
 class AppSettingsViewModel(
@@ -75,6 +79,7 @@ class AppSettingsViewModel(
     init {
         viewModelScope.launch {
             val current = preferencesRepository.settingsFlow.first()
+            val diag = mqttClientManager.diagnosticsState.value
             _uiState.update {
                 it.copy(
                     userName = current.userName,
@@ -92,10 +97,10 @@ class AppSettingsViewModel(
                     mqttUsername = current.mqttUsername,
                     mqttPassword = current.mqttPassword,
                     mqttTriggerTopic = current.mqttTriggerTopic,
+                    mqttNotificationTopic = current.mqttNotificationTopic,
                     mqttCheckIntervalSecText = current.mqttCheckIntervalSeconds.toString(),
-                    liveIntervalSecText = current.liveIntervalSeconds.toString(),
-                    liveAutoStopMinText = current.liveAutoStopMinutes.toString(),
-                    mqttTagPreview = mqttClientManager.diagnosticsState.value.lastTagRawJson
+                    mqttTagPreview = diag.lastTagRawJson,
+                    mqttNotificationTagPreview = diag.lastNotificationRawJson
                 )
             }
         }
@@ -175,41 +180,35 @@ class AppSettingsViewModel(
         _uiState.update { it.copy(mqttTriggerTopic = topic, mqttTestMessage = null) }
     }
 
+    fun updateMqttNotificationTopic(topic: String) {
+        _uiState.update { it.copy(mqttNotificationTopic = topic, mqttTestMessage = null) }
+    }
+
     fun updateMqttCheckIntervalSecText(value: String) {
         _uiState.update { it.copy(mqttCheckIntervalSecText = value.filter { ch -> ch.isDigit() }) }
     }
 
-    fun updateLiveIntervalSecText(value: String) {
-        _uiState.update { it.copy(liveIntervalSecText = value.filter { ch -> ch.isDigit() }) }
-    }
-
-    fun updateLiveAutoStopMinText(value: String) {
-        _uiState.update { it.copy(liveAutoStopMinText = value.filter { ch -> ch.isDigit() }) }
-    }
-
-    fun testMqttConnectionAndReadTag() {
+    fun testMqttConnectionAndReadTags() {
         val current = _uiState.value
         val port = current.mqttPortText.toIntOrNull() ?: AuraPreferencesRepository.DEFAULT_MQTT_PORT
         viewModelScope.launch {
             _uiState.update { it.copy(isTestingMqtt = true, mqttTestMessage = null) }
-            val result = mqttClientManager.testConnectionAndReadTag(
+            val result = mqttClientManager.testConnectionAndReadTags(
                 host = current.mqttHost,
                 port = port,
                 username = current.mqttUsername,
                 password = current.mqttPassword,
-                triggerTopic = current.effectiveTriggerTopicPreview
+                triggerTopic = current.effectiveTriggerTopicPreview,
+                notificationTopic = current.effectiveNotificationTopicPreview
             )
-            result.onSuccess { (msg, rawTag) ->
+            result.onSuccess { read ->
                 _uiState.update {
                     it.copy(
                         isTestingMqtt = false,
                         mqttTestSuccess = true,
-                        mqttTestMessage = if (rawTag.isBlank()) {
-                            "$msg · no retained message on ${current.effectiveTriggerTopicPreview}"
-                        } else {
-                            "$msg · tag loaded below"
-                        },
-                        mqttTagPreview = rawTag.ifBlank { "{ /* no retained message yet */ }" }
+                        mqttTestMessage = "${read.summary} · tags loaded below",
+                        mqttTagPreview = read.triggerTagPretty.ifBlank { "{ /* no retained message yet */ }" },
+                        mqttNotificationTagPreview = read.notificationTagPretty.ifBlank { "{ /* no retained message yet */ }" }
                     )
                 }
             }.onFailure { err ->
@@ -235,10 +234,6 @@ class AppSettingsViewModel(
             .coerceIn(1, 65535)
         val mqttCheckSec = (current.mqttCheckIntervalSecText.toIntOrNull()
             ?: AuraPreferencesRepository.DEFAULT_MQTT_CHECK_INTERVAL_SECONDS).coerceIn(5, 300)
-        val liveIntervalSec = (current.liveIntervalSecText.toIntOrNull()
-            ?: AuraPreferencesRepository.DEFAULT_LIVE_INTERVAL_SECONDS).coerceIn(2, 300)
-        val liveAutoStopMin = (current.liveAutoStopMinText.toIntOrNull()
-            ?: AuraPreferencesRepository.DEFAULT_LIVE_AUTO_STOP_MINUTES).coerceIn(1, 120)
 
         var hasError = false
         var nameErr: String? = null
@@ -276,9 +271,8 @@ class AppSettingsViewModel(
                 username = current.mqttUsername,
                 password = current.mqttPassword,
                 triggerTopic = current.effectiveTriggerTopicPreview,
-                checkIntervalSeconds = mqttCheckSec,
-                liveIntervalSeconds = liveIntervalSec,
-                liveAutoStopMinutes = liveAutoStopMin
+                notificationTopic = current.effectiveNotificationTopicPreview,
+                checkIntervalSeconds = mqttCheckSec
             )
             val updatedSettings = preferencesRepository.settingsFlow.first()
             DailyReminderReceiver.scheduleAll(appContext, updatedSettings)
@@ -294,9 +288,8 @@ class AppSettingsViewModel(
                     dailyReminderMessage = reminderMsg,
                     mqttPortText = mqttPort.toString(),
                     mqttTriggerTopic = updatedSettings.effectiveTriggerTopic,
+                    mqttNotificationTopic = updatedSettings.effectiveNotificationTopic,
                     mqttCheckIntervalSecText = mqttCheckSec.toString(),
-                    liveIntervalSecText = liveIntervalSec.toString(),
-                    liveAutoStopMinText = liveAutoStopMin.toString(),
                     isSaving = false
                 )
             }

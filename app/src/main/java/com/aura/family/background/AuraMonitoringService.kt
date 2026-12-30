@@ -16,12 +16,14 @@ import android.os.BatteryManager
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.aura.family.AuraApplication
 import com.aura.family.MainActivity
 import com.aura.family.R
 import com.aura.family.telemetry.MqttClientManager
+import com.aura.family.telemetry.MqttNotificationTag
 import com.aura.family.telemetry.MqttTriggerTag
 import com.aura.family.telemetry.SimSignalMonitor
 import com.aura.family.telemetry.TelemetryDispatchResult
@@ -58,7 +60,6 @@ class AuraMonitoringService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var batteryReceiverRegistered = false
     private var shortIntervalJob: Job? = null
-    private var liveModeJob: Job? = null
     private var mqttWatchdogJob: Job? = null
 
     private val batteryReceiver = object : BroadcastReceiver() {
@@ -96,7 +97,7 @@ class AuraMonitoringService : Service() {
         startForegroundWithAppropriateTypes(isPrivacyMode = false)
         registerBatteryReceiver()
         observeSettingsAndRunLoop()
-        observeMqttAndLiveMode()
+        observeMqttTags()
         startBackgroundSensorWatchdog()
         startSimSignalMonitoring()
     }
@@ -116,7 +117,6 @@ class AuraMonitoringService : Service() {
 
     override fun onDestroy() {
         shortIntervalJob?.cancel()
-        liveModeJob?.cancel()
         mqttWatchdogJob?.cancel()
         if (batteryReceiverRegistered) {
             try {
@@ -128,6 +128,7 @@ class AuraMonitoringService : Service() {
         val container = (application as AuraApplication).container
         container.simSignalMonitor.stopMonitoring()
         container.mqttClientManager.setTagListener(null)
+        container.mqttClientManager.setNotificationListener(null)
         kotlinx.coroutines.runBlocking {
             container.mqttClientManager.disconnect()
         }
@@ -274,12 +275,14 @@ class AuraMonitoringService : Service() {
         val username: String,
         val password: String,
         val triggerTopic: String,
+        val notificationTopic: String,
         val userName: String
     )
 
     private val mqttTagMutex = kotlinx.coroutines.sync.Mutex()
+    private val mqttNotificationMutex = kotlinx.coroutines.sync.Mutex()
 
-    private fun observeMqttAndLiveMode() {
+    private fun observeMqttTags() {
         val container = (application as AuraApplication).container
         val prefsRepo = container.preferencesRepository
         val mqttManager = container.mqttClientManager
@@ -290,7 +293,13 @@ class AuraMonitoringService : Service() {
             }
         }
 
-        // Sync single persistent TLS connection whenever config, userName, or Privacy Mode changes
+        mqttManager.setNotificationListener { notifTag ->
+            serviceScope.launch {
+                handleIncomingNotificationTag(notifTag)
+            }
+        }
+
+        // Sync single persistent TLS connection whenever config, topics, userName, or Privacy Mode changes
         serviceScope.launch {
             prefsRepo.settingsFlow
                 .map {
@@ -302,6 +311,7 @@ class AuraMonitoringService : Service() {
                         username = it.mqttUsername,
                         password = it.mqttPassword,
                         triggerTopic = it.effectiveTriggerTopic,
+                        notificationTopic = it.effectiveNotificationTopic,
                         userName = it.userName
                     )
                 }
@@ -319,7 +329,7 @@ class AuraMonitoringService : Service() {
                     Triple(
                         it.mqttEnabled && !it.isPrivacyModeEnabled && it.isMqttConfigured,
                         it.mqttCheckIntervalSeconds,
-                        it.effectiveTriggerTopic
+                        "${it.effectiveTriggerTopic}|${it.effectiveNotificationTopic}"
                     )
                 }
                 .distinctUntilChanged()
@@ -333,28 +343,8 @@ class AuraMonitoringService : Service() {
                             val latest = prefsRepo.settingsFlow.first()
                             if (latest.isPrivacyModeEnabled || !latest.mqttEnabled) break
                             mqttManager.syncConnection(latest)
-                            mqttManager.evaluateCurrentTagNow()
+                            mqttManager.evaluateCurrentTagsNow()
                         }
-                    }
-                }
-        }
-
-        // Observe HTTPS-only Live Mode toggle (independent of MQTT payload)
-        serviceScope.launch {
-            prefsRepo.settingsFlow
-                .map {
-                    Triple(
-                        it.liveModeEnabled && !it.isPrivacyModeEnabled,
-                        it.liveIntervalSeconds,
-                        it.liveAutoStopMinutes
-                    )
-                }
-                .distinctUntilChanged()
-                .collectLatest { (shouldStream, intervalSec, durationMin) ->
-                    if (shouldStream) {
-                        startLiveStreamLoop(intervalSec, durationMin)
-                    } else {
-                        stopLiveStreamLoop()
                     }
                 }
         }
@@ -378,61 +368,7 @@ class AuraMonitoringService : Service() {
             return@withLock
         }
 
-        // Optional action override on the same tag: ONCE (default), START_LIVE, STOP_LIVE
-        when (tag.action.uppercase()) {
-            "STOP_LIVE" -> {
-                prefsRepo.saveLastMqttRequestKey(requestKey)
-                prefsRepo.setLiveModeEnabled(false)
-                stopLiveStreamLoop()
-                mqttManager.publishTagUpdate(
-                    updatedTag = MqttTriggerTag(
-                        targetUser = "",
-                        requestSend = "",
-                        lastRequestUser = currentUser,
-                        lastRequestSend = reqSend,
-                        lastRequestStatus = "LIVE_STOPPED",
-                        lastUpdatedAt = MqttClientManager.isoNow()
-                    ),
-                    guardRequestSend = tag.requestSend
-                )
-                return@withLock
-            }
-
-            "START_LIVE" -> {
-                prefsRepo.saveLastMqttRequestKey(requestKey)
-                if (settings.isPrivacyModeEnabled) {
-                    mqttManager.appendLog("BLOCKED_PRIVACY", "START_LIVE blocked for $currentUser")
-                    mqttManager.publishTagUpdate(
-                        updatedTag = MqttTriggerTag(
-                            targetUser = "",
-                            requestSend = "",
-                            lastRequestUser = currentUser,
-                            lastRequestSend = reqSend,
-                            lastRequestStatus = "BLOCKED_PRIVACY_MODE",
-                            lastUpdatedAt = MqttClientManager.isoNow()
-                        ),
-                        guardRequestSend = tag.requestSend
-                    )
-                    return@withLock
-                }
-                prefsRepo.setLiveModeEnabled(true)
-                startLiveStreamLoop(settings.liveIntervalSeconds, settings.liveAutoStopMinutes)
-                mqttManager.publishTagUpdate(
-                    updatedTag = MqttTriggerTag(
-                        targetUser = "",
-                        requestSend = "",
-                        lastRequestUser = currentUser,
-                        lastRequestSend = reqSend,
-                        lastRequestStatus = "LIVE_STARTED",
-                        lastUpdatedAt = MqttClientManager.isoNow()
-                    ),
-                    guardRequestSend = tag.requestSend
-                )
-                return@withLock
-            }
-        }
-
-        // Default action: ONCE — 2-step update (clear target -> HTTPS POST -> final status)
+        // 2-step update: clear target (IN_PROGRESS) -> HTTPS POST -> final status
         prefsRepo.saveLastMqttRequestKey(requestKey)
 
         if (settings.isPrivacyModeEnabled) {
@@ -498,50 +434,43 @@ class AuraMonitoringService : Service() {
         )
     }
 
-    private fun startLiveStreamLoop(intervalSeconds: Int, durationMinutes: Int) {
+    private suspend fun handleIncomingNotificationTag(tag: MqttNotificationTag) = mqttNotificationMutex.withLock {
         val container = (application as AuraApplication).container
         val prefsRepo = container.preferencesRepository
         val mqttManager = container.mqttClientManager
+        val settings = prefsRepo.settingsFlow.first()
 
-        liveModeJob?.cancel()
-        val safeIntervalSec = intervalSeconds.coerceIn(2, 300)
-        val safeDurationMin = durationMinutes.coerceIn(1, 120)
-        val endsAtMs = System.currentTimeMillis() + safeDurationMin * 60_000L
-
-        mqttManager.updateLiveModeDiagnostics(
-            active = true,
-            intervalSeconds = safeIntervalSec,
-            endsAtMs = endsAtMs
-        )
-        mqttManager.appendLog("LIVE_ON", "HTTPS POST every ${safeIntervalSec}s (${safeDurationMin}m max)")
-
-        liveModeJob = serviceScope.launch {
-            while (isActive && System.currentTimeMillis() < endsAtMs) {
-                val settings = prefsRepo.settingsFlow.first()
-                if (settings.isPrivacyModeEnabled || !settings.liveModeEnabled) {
-                    break
-                }
-                container.telemetryManager.triggerTelemetry(
-                    remarks = "LiveMode | HTTPS ${safeIntervalSec}s",
-                    sosFlag = false
-                )
-                delay(safeIntervalSec * 1_000L)
-            }
-
-            if (prefsRepo.settingsFlow.first().liveModeEnabled) {
-                prefsRepo.setLiveModeEnabled(false)
-            }
-            mqttManager.updateLiveModeDiagnostics(active = false, intervalSeconds = safeIntervalSec, endsAtMs = 0L)
-            mqttManager.appendLog("LIVE_OFF", "HTTPS live stream ended")
+        val currentUser = settings.userName.trim()
+        if (currentUser.isBlank()) return@withLock
+        if (!tag.targetUser.equals(currentUser, ignoreCase = true)) {
+            return@withLock
         }
-    }
 
-    private fun stopLiveStreamLoop() {
-        val mqttManager = (application as AuraApplication).container.mqttClientManager
-        liveModeJob?.cancel()
-        liveModeJob = null
-        val currentInterval = mqttManager.diagnosticsState.value.liveIntervalSeconds
-        mqttManager.updateLiveModeDiagnostics(active = false, intervalSeconds = currentInterval, endsAtMs = 0L)
+        val message = tag.targetNotification.trim()
+        if (message.isBlank()) return@withLock
+
+        val reqSend = tag.requestSend.ifBlank { MqttClientManager.isoNow() }
+        val notifKey = "${currentUser.lowercase()}|$reqSend|$message"
+        if (settings.lastMqttNotificationKey == notifKey) {
+            return@withLock
+        }
+
+        prefsRepo.saveLastMqttNotificationKey(notifKey)
+        showMqttPushNotification(this, message)
+        mqttManager.appendLog("NOTIF_SHOWN", "$currentUser: ${message.take(50)}")
+
+        mqttManager.publishNotificationUpdate(
+            updatedTag = MqttNotificationTag(
+                targetUser = "",
+                targetNotification = "",
+                requestSend = "",
+                lastStatus = "received and cleared by $currentUser",
+                lastRequestUser = currentUser,
+                lastRequestSend = reqSend,
+                lastUpdatedAt = MqttClientManager.isoNow()
+            ),
+            guardRequestSend = tag.requestSend
+        )
     }
 
     private fun registerBatteryReceiver() {
@@ -670,10 +599,58 @@ class AuraMonitoringService : Service() {
 
     companion object {
         const val CHANNEL_ID = "aura_monitoring_channel"
+        const val MQTT_NOTIF_CHANNEL_ID = "aura_mqtt_notifications_channel"
         const val NOTIFICATION_ID = 1001
+        private const val MQTT_NOTIF_BASE_ID = 3000
 
         private val _diagnosticsState = MutableStateFlow(ServiceDiagnosticsState())
         val diagnosticsState: StateFlow<ServiceDiagnosticsState> = _diagnosticsState.asStateFlow()
+
+        fun showMqttPushNotification(context: Context, message: String) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val channel = NotificationChannel(
+                    MQTT_NOTIF_CHANNEL_ID,
+                    "Aura Alerts & Messages",
+                    NotificationManager.IMPORTANCE_HIGH
+                ).apply {
+                    description = "Notifications received via aura/get-notification."
+                }
+                val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                nm?.createNotificationChannel(channel)
+            }
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                val granted = ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.POST_NOTIFICATIONS
+                ) == PackageManager.PERMISSION_GRANTED
+                if (!granted) return
+            }
+
+            val launchIntent = Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            }
+            val contentIntent = PendingIntent.getActivity(
+                context,
+                MQTT_NOTIF_BASE_ID,
+                launchIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+
+            val notification = NotificationCompat.Builder(context, MQTT_NOTIF_CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_launcher_foreground)
+                .setContentTitle(context.getString(R.string.app_name))
+                .setContentText(message)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(message))
+                .setContentIntent(contentIntent)
+                .setAutoCancel(true)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+                .build()
+
+            val notifId = MQTT_NOTIF_BASE_ID + ((System.currentTimeMillis() % 1000L).toInt())
+            NotificationManagerCompat.from(context).notify(notifId, notification)
+        }
 
         fun start(context: Context) {
             val intent = Intent(context, AuraMonitoringService::class.java)

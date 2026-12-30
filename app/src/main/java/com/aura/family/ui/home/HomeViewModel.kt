@@ -45,7 +45,6 @@ data class HomeUiState(
     val baseUrl: String get() = settings.baseUrl
     val homeUrl: String get() = settings.effectiveHomeUrl
     val isPrivacyModeEnabled: Boolean get() = settings.isPrivacyModeEnabled
-    val isLiveModeEnabled: Boolean get() = settings.liveModeEnabled && !settings.isPrivacyModeEnabled
     val pendingQueueCount: Int get() = pendingItems.size
 }
 
@@ -108,27 +107,7 @@ class HomeViewModel(
                 WorkScheduler.schedulePendingSync(context.applicationContext)
                 _snackbarMessages.emit("Privacy Mode disabled — safety monitoring active")
             } else {
-                _snackbarMessages.emit("Privacy Mode enabled — location sharing & Live Mode paused")
-            }
-        }
-    }
-
-    fun toggleLiveMode(context: Context, enabled: Boolean) {
-        viewModelScope.launch {
-            val current = uiState.value.settings
-            if (enabled) {
-                if (current.isPrivacyModeEnabled) {
-                    _snackbarMessages.emit("Turn off Privacy Mode to start Live Mode")
-                    return@launch
-                }
-                AuraMonitoringService.start(context.applicationContext)
-                preferencesRepository.setLiveModeEnabled(true)
-                _snackbarMessages.emit(
-                    "Live Mode ON — HTTPS POST every ${current.liveIntervalSeconds}s (${current.liveAutoStopMinutes}m max)"
-                )
-            } else {
-                preferencesRepository.setLiveModeEnabled(false)
-                _snackbarMessages.emit("Live Mode stopped")
+                _snackbarMessages.emit("Privacy Mode enabled — location sharing & MQTT paused")
             }
         }
     }
@@ -137,21 +116,25 @@ class HomeViewModel(
         viewModelScope.launch {
             val current = uiState.value.settings
             val res = if (uiState.value.mqttDiagnostics.status == com.aura.family.telemetry.MqttConnectionStatus.CONNECTED) {
-                mqttClientManager.refreshConnectedTag()
+                mqttClientManager.refreshConnectedTags()
             } else {
-                mqttClientManager.testConnectionAndReadTag(
+                mqttClientManager.testConnectionAndReadTags(
                     host = current.mqttHost,
                     port = current.mqttPort,
                     username = current.mqttUsername,
                     password = current.mqttPassword,
-                    triggerTopic = current.effectiveTriggerTopic
-                ).map { it.second }
+                    triggerTopic = current.effectiveTriggerTopic,
+                    notificationTopic = current.effectiveNotificationTopic
+                ).map { it.triggerTagPretty to it.notificationTagPretty }
             }
-            res.onSuccess { raw ->
-                _snackbarMessages.emit(
-                    if (raw.isBlank()) "Connected — no retained message on ${current.effectiveTriggerTopic}"
-                    else "Loaded latest ${current.effectiveTriggerTopic} tag"
-                )
+            res.onSuccess { (rawTrigger, rawNotif) ->
+                val summary = buildString {
+                    append("Telemetry: ")
+                    append(if (rawTrigger.isBlank()) "empty" else "loaded")
+                    append(" · Notification: ")
+                    append(if (rawNotif.isBlank()) "empty" else "loaded")
+                }
+                _snackbarMessages.emit(summary)
             }.onFailure { err ->
                 _snackbarMessages.emit("Tag check failed: ${err.localizedMessage ?: err.javaClass.simpleName}")
             }

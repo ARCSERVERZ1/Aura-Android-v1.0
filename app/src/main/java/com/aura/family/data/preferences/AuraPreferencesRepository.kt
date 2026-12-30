@@ -50,11 +50,10 @@ data class AuraSettings(
     val mqttUsername: String = "",
     val mqttPassword: String = "",
     val mqttTriggerTopic: String = AuraPreferencesRepository.DEFAULT_MQTT_TRIGGER_TOPIC,
+    val mqttNotificationTopic: String = AuraPreferencesRepository.DEFAULT_MQTT_NOTIFICATION_TOPIC,
     val mqttCheckIntervalSeconds: Int = AuraPreferencesRepository.DEFAULT_MQTT_CHECK_INTERVAL_SECONDS,
     val lastMqttRequestKey: String = "",
-    val liveModeEnabled: Boolean = false,
-    val liveIntervalSeconds: Int = AuraPreferencesRepository.DEFAULT_LIVE_INTERVAL_SECONDS,
-    val liveAutoStopMinutes: Int = AuraPreferencesRepository.DEFAULT_LIVE_AUTO_STOP_MINUTES
+    val lastMqttNotificationKey: String = ""
 ) {
     val effectiveHomeUrl: String
         get() = NetworkModule.buildHomeUrl(baseUrl, homeEndpoint)
@@ -70,6 +69,11 @@ data class AuraSettings(
         get() = mqttTriggerTopic.trim()
             .trim('/')
             .ifBlank { AuraPreferencesRepository.DEFAULT_MQTT_TRIGGER_TOPIC }
+
+    val effectiveNotificationTopic: String
+        get() = mqttNotificationTopic.trim()
+            .trim('/')
+            .ifBlank { AuraPreferencesRepository.DEFAULT_MQTT_NOTIFICATION_TOPIC }
 
     val isMqttConfigured: Boolean
         get() = mqttHost.isNotBlank() && mqttPort in 1..65535 &&
@@ -116,11 +120,10 @@ class AuraPreferencesRepository(private val context: Context) {
         val MQTT_USERNAME = stringPreferencesKey("mqtt_username")
         val MQTT_PASSWORD = stringPreferencesKey("mqtt_password")
         val MQTT_TRIGGER_TOPIC = stringPreferencesKey("mqtt_trigger_topic")
+        val MQTT_NOTIFICATION_TOPIC = stringPreferencesKey("mqtt_notification_topic")
         val MQTT_CHECK_INTERVAL_SECONDS = intPreferencesKey("mqtt_check_interval_seconds")
         val LAST_MQTT_REQUEST_KEY = stringPreferencesKey("last_mqtt_request_key")
-        val LIVE_MODE_ENABLED = booleanPreferencesKey("live_mode_enabled")
-        val LIVE_INTERVAL_SECONDS = intPreferencesKey("live_interval_seconds")
-        val LIVE_AUTO_STOP_MINUTES = intPreferencesKey("live_auto_stop_minutes")
+        val LAST_MQTT_NOTIFICATION_KEY = stringPreferencesKey("last_mqtt_notification_key")
     }
 
     val settingsFlow: Flow<AuraSettings> = context.auraDataStore.data
@@ -166,14 +169,12 @@ class AuraPreferencesRepository(private val context: Context) {
                 mqttPassword = prefs[Keys.MQTT_PASSWORD] ?: "",
                 mqttTriggerTopic = prefs[Keys.MQTT_TRIGGER_TOPIC]?.takeIf { it.isNotBlank() }
                     ?: DEFAULT_MQTT_TRIGGER_TOPIC,
+                mqttNotificationTopic = prefs[Keys.MQTT_NOTIFICATION_TOPIC]?.takeIf { it.isNotBlank() }
+                    ?: DEFAULT_MQTT_NOTIFICATION_TOPIC,
                 mqttCheckIntervalSeconds = (prefs[Keys.MQTT_CHECK_INTERVAL_SECONDS]
                     ?: DEFAULT_MQTT_CHECK_INTERVAL_SECONDS).coerceIn(5, 300),
                 lastMqttRequestKey = prefs[Keys.LAST_MQTT_REQUEST_KEY] ?: "",
-                liveModeEnabled = prefs[Keys.LIVE_MODE_ENABLED] ?: false,
-                liveIntervalSeconds = (prefs[Keys.LIVE_INTERVAL_SECONDS] ?: DEFAULT_LIVE_INTERVAL_SECONDS)
-                    .coerceIn(2, 300),
-                liveAutoStopMinutes = (prefs[Keys.LIVE_AUTO_STOP_MINUTES] ?: DEFAULT_LIVE_AUTO_STOP_MINUTES)
-                    .coerceIn(1, 120)
+                lastMqttNotificationKey = prefs[Keys.LAST_MQTT_NOTIFICATION_KEY] ?: ""
             )
         }
 
@@ -223,9 +224,8 @@ class AuraPreferencesRepository(private val context: Context) {
         username: String,
         password: String,
         triggerTopic: String,
-        checkIntervalSeconds: Int,
-        liveIntervalSeconds: Int,
-        liveAutoStopMinutes: Int
+        notificationTopic: String,
+        checkIntervalSeconds: Int
     ) {
         context.auraDataStore.edit { prefs ->
             prefs[Keys.MQTT_ENABLED] = enabled
@@ -242,9 +242,10 @@ class AuraPreferencesRepository(private val context: Context) {
             prefs[Keys.MQTT_TRIGGER_TOPIC] = triggerTopic.trim()
                 .trim('/')
                 .ifBlank { DEFAULT_MQTT_TRIGGER_TOPIC }
+            prefs[Keys.MQTT_NOTIFICATION_TOPIC] = notificationTopic.trim()
+                .trim('/')
+                .ifBlank { DEFAULT_MQTT_NOTIFICATION_TOPIC }
             prefs[Keys.MQTT_CHECK_INTERVAL_SECONDS] = checkIntervalSeconds.coerceIn(5, 300)
-            prefs[Keys.LIVE_INTERVAL_SECONDS] = liveIntervalSeconds.coerceIn(2, 300)
-            prefs[Keys.LIVE_AUTO_STOP_MINUTES] = liveAutoStopMinutes.coerceIn(1, 120)
         }
     }
 
@@ -254,18 +255,15 @@ class AuraPreferencesRepository(private val context: Context) {
         }
     }
 
-    suspend fun setLiveModeEnabled(enabled: Boolean) {
+    suspend fun saveLastMqttNotificationKey(notificationKey: String) {
         context.auraDataStore.edit { prefs ->
-            prefs[Keys.LIVE_MODE_ENABLED] = enabled
+            prefs[Keys.LAST_MQTT_NOTIFICATION_KEY] = notificationKey
         }
     }
 
     suspend fun setPrivacyMode(enabled: Boolean) {
         context.auraDataStore.edit { prefs ->
             prefs[Keys.PRIVACY_MODE_ENABLED] = enabled
-            if (enabled) {
-                prefs[Keys.LIVE_MODE_ENABLED] = false
-            }
         }
     }
 
@@ -341,8 +339,7 @@ class AuraPreferencesRepository(private val context: Context) {
         const val DEFAULT_MQTT_HOST = "n5179195.ala.asia-southeast1.emqxsl.com"
         const val DEFAULT_MQTT_PORT = 8883
         const val DEFAULT_MQTT_TRIGGER_TOPIC = "aura/get-telemetry"
+        const val DEFAULT_MQTT_NOTIFICATION_TOPIC = "aura/get-notification"
         const val DEFAULT_MQTT_CHECK_INTERVAL_SECONDS = 30
-        const val DEFAULT_LIVE_INTERVAL_SECONDS = 5
-        const val DEFAULT_LIVE_AUTO_STOP_MINUTES = 10
     }
 }

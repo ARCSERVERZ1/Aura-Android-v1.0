@@ -461,16 +461,16 @@ fun AppSettingsScreen(
                         OutlinedTextField(
                             value = uiState.mqttTriggerTopic,
                             onValueChange = viewModel::updateMqttTriggerTopic,
-                            label = { Text("Trigger Topic") },
+                            label = { Text("Telemetry Topic") },
                             placeholder = { Text(AuraPreferencesRepository.DEFAULT_MQTT_TRIGGER_TOPIC) },
                             supportingText = {
-                                Text("Single retained JSON tag")
+                                Text("HTTPS trigger tag")
                             },
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(
                                 imeAction = ImeAction.Next
                             ),
-                            modifier = Modifier.weight(0.66f)
+                            modifier = Modifier.weight(0.68f)
                         )
                         OutlinedTextField(
                             value = uiState.mqttCheckIntervalSecText,
@@ -485,45 +485,29 @@ fun AppSettingsScreen(
                                 keyboardType = KeyboardType.Number,
                                 imeAction = ImeAction.Next
                             ),
-                            modifier = Modifier.weight(0.34f)
+                            modifier = Modifier.weight(0.32f)
                         )
                     }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        OutlinedTextField(
-                            value = uiState.liveIntervalSecText,
-                            onValueChange = viewModel::updateLiveIntervalSecText,
-                            label = { Text("Live HTTPS (s)") },
-                            placeholder = { Text("5") },
-                            supportingText = { Text("Range: 2–300 s") },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(
-                                keyboardType = KeyboardType.Number,
-                                imeAction = ImeAction.Next
-                            ),
-                            modifier = Modifier.weight(1f)
-                        )
-                        OutlinedTextField(
-                            value = uiState.liveAutoStopMinText,
-                            onValueChange = viewModel::updateLiveAutoStopMinText,
-                            label = { Text("Auto-Stop (min)") },
-                            placeholder = { Text("10") },
-                            supportingText = { Text("Range: 1–120 min") },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(
-                                keyboardType = KeyboardType.Number,
-                                imeAction = ImeAction.Done
-                            ),
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
+                    OutlinedTextField(
+                        value = uiState.mqttNotificationTopic,
+                        onValueChange = viewModel::updateMqttNotificationTopic,
+                        label = { Text("Notification Topic") },
+                        placeholder = { Text(AuraPreferencesRepository.DEFAULT_MQTT_NOTIFICATION_TOPIC) },
+                        supportingText = {
+                            Text("Displays local app alert when target_user matches, then clears tag")
+                        },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(
+                            imeAction = ImeAction.Done
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
 
                     Text(
-                        text = "Topic: ${uiState.effectiveTriggerTopicPreview} (QoS 1 · Retained)\n" +
-                            "Matches target_user → clears tag (IN_PROGRESS) → HTTPS POST → updates status",
+                        text = "Telemetry: ${uiState.effectiveTriggerTopicPreview} (QoS 1 · Retained)\n" +
+                            "Notification: ${uiState.effectiveNotificationTopicPreview} (QoS 1 · Retained)\n" +
+                            "No GPS/battery data ever sent over MQTT",
                         style = MaterialTheme.typography.labelSmall.copy(
                             fontFamily = FontFamily.Monospace
                         ),
@@ -531,7 +515,7 @@ fun AppSettingsScreen(
                     )
 
                     OutlinedButton(
-                        onClick = viewModel::testMqttConnectionAndReadTag,
+                        onClick = viewModel::testMqttConnectionAndReadTags,
                         enabled = !uiState.isTestingMqtt && uiState.mqttHost.isNotBlank() &&
                             uiState.mqttUsername.isNotBlank() && uiState.mqttPassword.isNotBlank(),
                         shape = RoundedCornerShape(12.dp),
@@ -543,9 +527,9 @@ fun AppSettingsScreen(
                                 strokeWidth = 2.dp
                             )
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text("Connecting & Reading Tag...")
+                            Text("Connecting & Reading Tags...")
                         } else {
-                            Text("Test Connection & Read Tag")
+                            Text("Test Connection & Read Tags")
                         }
                     }
 
@@ -572,6 +556,30 @@ fun AppSettingsScreen(
                             ) {
                                 Text(
                                     text = uiState.mqttTagPreview,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFamily = FontFamily.Monospace
+                                    ),
+                                    color = Color(0xFFE2E8F0),
+                                    modifier = Modifier.padding(10.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    if (uiState.mqttNotificationTagPreview.isNotBlank()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = "Current ${uiState.effectiveNotificationTopicPreview} Data",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            androidx.compose.material3.Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = DeepNavy,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = uiState.mqttNotificationTagPreview,
                                     style = MaterialTheme.typography.labelSmall.copy(
                                         fontFamily = FontFamily.Monospace
                                     ),
