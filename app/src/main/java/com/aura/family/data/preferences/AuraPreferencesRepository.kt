@@ -23,6 +23,7 @@ data class AuraSettings(
     val baseUrl: String = AuraPreferencesRepository.DEFAULT_BASE_URL,
     val homeEndpoint: String = "/home",
     val isOnboardingCompleted: Boolean = false,
+    val showBottomBar: Boolean = true,
     val isPrivacyModeEnabled: Boolean = false,
     val isLowBatteryEnabled: Boolean = true,
     val lowBatteryThreshold: Int = 20,
@@ -87,6 +88,7 @@ class AuraPreferencesRepository(private val context: Context) {
         val BASE_URL = stringPreferencesKey("base_url")
         val HOME_ENDPOINT = stringPreferencesKey("home_endpoint")
         val ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed")
+        val SHOW_BOTTOM_BAR = booleanPreferencesKey("show_bottom_bar")
         val PRIVACY_MODE_ENABLED = booleanPreferencesKey("privacy_mode_enabled")
 
         val LOW_BATTERY_ENABLED = booleanPreferencesKey("low_battery_enabled")
@@ -140,6 +142,7 @@ class AuraPreferencesRepository(private val context: Context) {
                 baseUrl = prefs[Keys.BASE_URL]?.takeIf { it.isNotBlank() } ?: DEFAULT_BASE_URL,
                 homeEndpoint = prefs[Keys.HOME_ENDPOINT] ?: "/home",
                 isOnboardingCompleted = prefs[Keys.ONBOARDING_COMPLETED] ?: false,
+                showBottomBar = prefs[Keys.SHOW_BOTTOM_BAR] ?: true,
                 isPrivacyModeEnabled = prefs[Keys.PRIVACY_MODE_ENABLED] ?: false,
                 isLowBatteryEnabled = prefs[Keys.LOW_BATTERY_ENABLED] ?: true,
                 lowBatteryThreshold = (prefs[Keys.LOW_BATTERY_THRESHOLD] ?: 20).coerceIn(1, 99),
@@ -191,11 +194,17 @@ class AuraPreferencesRepository(private val context: Context) {
         }
     }
 
-    suspend fun saveAppSettings(userName: String, baseUrl: String, homeEndpoint: String) {
+    suspend fun saveAppSettings(
+        userName: String,
+        baseUrl: String,
+        homeEndpoint: String,
+        showBottomBar: Boolean = true
+    ) {
         context.auraDataStore.edit { prefs ->
             prefs[Keys.USER_NAME] = userName.trim()
             prefs[Keys.BASE_URL] = NetworkModule.normalizeBaseUrl(baseUrl)
             prefs[Keys.HOME_ENDPOINT] = NetworkModule.normalizeHomeEndpoint(homeEndpoint)
+            prefs[Keys.SHOW_BOTTOM_BAR] = showBottomBar
         }
     }
 

@@ -21,6 +21,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import com.aura.family.background.AuraMonitoringService
 import com.aura.family.background.DailyReminderReceiver
+import com.aura.family.background.ServiceWatchdogReceiver
 import com.aura.family.background.WorkScheduler
 import com.aura.family.ui.home.HomeScreen
 import com.aura.family.ui.home.HomeViewModel
@@ -49,7 +50,8 @@ class MainActivity : ComponentActivity() {
                 LaunchedEffect(Unit) {
                     val settings = container.preferencesRepository.settingsFlow.first()
                     if (settings.isOnboardingCompleted) {
-                        AuraMonitoringService.start(applicationContext)
+                        AuraMonitoringService.startSafely(applicationContext)
+                        ServiceWatchdogReceiver.scheduleNext(applicationContext)
                         WorkScheduler.schedulePeriodicTelemetry(
                             context = applicationContext,
                             enabled = settings.isPeriodicEnabled,

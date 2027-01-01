@@ -122,6 +122,10 @@ fun DiagnosticsDialog(
     } else {
         true
     }
+    val micGranted = ContextCompat.checkSelfPermission(
+        context,
+        Manifest.permission.RECORD_AUDIO
+    ) == PackageManager.PERMISSION_GRANTED
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -220,6 +224,18 @@ fun DiagnosticsDialog(
                         DiagnosticRow(
                             label = "WorkManager Sync",
                             value = syncWorkState?.name ?: "Idle"
+                        )
+                        DiagnosticRow(
+                            label = "Auto-Restarts",
+                            value = if (serviceDiagnostics.restartCount > 0) {
+                                "${serviceDiagnostics.restartCount} (last ${formatEpoch(serviceDiagnostics.lastWatchdogRestartMs)})"
+                            } else {
+                                "0 (Watchdog Armed · 10m)"
+                            }
+                        )
+                        DiagnosticRow(
+                            label = "Microphone (WebView)",
+                            value = if (micGranted) "Allowed" else "Not Granted"
                         )
                         DiagnosticRow(
                             label = "Battery Optimization",

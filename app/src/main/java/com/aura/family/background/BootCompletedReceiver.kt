@@ -15,7 +15,9 @@ class BootCompletedReceiver : BroadcastReceiver() {
         val action = intent.action ?: return
         if (action != Intent.ACTION_BOOT_COMPLETED &&
             action != Intent.ACTION_LOCKED_BOOT_COMPLETED &&
-            action != Intent.ACTION_MY_PACKAGE_REPLACED
+            action != Intent.ACTION_MY_PACKAGE_REPLACED &&
+            action != "android.intent.action.QUICKBOOT_POWERON" &&
+            action != "com.htc.intent.action.QUICKBOOT_POWERON"
         ) {
             return
         }
@@ -26,7 +28,8 @@ class BootCompletedReceiver : BroadcastReceiver() {
                 val app = context.applicationContext as AuraApplication
                 val settings = app.container.preferencesRepository.settingsFlow.first()
                 if (settings.isOnboardingCompleted) {
-                    AuraMonitoringService.start(context.applicationContext)
+                    AuraMonitoringService.startSafely(context.applicationContext)
+                    ServiceWatchdogReceiver.scheduleNext(context.applicationContext)
                     WorkScheduler.schedulePeriodicTelemetry(
                         context = context.applicationContext,
                         enabled = settings.isPeriodicEnabled,

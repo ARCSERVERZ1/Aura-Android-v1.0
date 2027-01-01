@@ -3,6 +3,8 @@ package com.aura.family
 import android.app.Application
 import android.content.Context
 import android.provider.Settings
+import com.aura.family.background.AuraMonitoringService
+import com.aura.family.background.ServiceWatchdogReceiver
 import com.aura.family.data.local.AuraDatabase
 import com.aura.family.data.preferences.AuraPreferencesRepository
 import com.aura.family.data.remote.NetworkModule
@@ -10,6 +12,10 @@ import com.aura.family.telemetry.DeviceMetricsCollector
 import com.aura.family.telemetry.MqttClientManager
 import com.aura.family.telemetry.SimSignalMonitor
 import com.aura.family.telemetry.TelemetryManager
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import java.util.UUID
 
 class AppContainer(context: Context) {
@@ -61,5 +67,12 @@ class AuraApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         container = AppContainer(this)
+        CoroutineScope(Dispatchers.IO).launch {
+            val settings = runCatching { container.preferencesRepository.settingsFlow.first() }.getOrNull()
+            if (settings?.isOnboardingCompleted == true) {
+                ServiceWatchdogReceiver.scheduleNext(applicationContext)
+                AuraMonitoringService.startSafely(applicationContext)
+            }
+        }
     }
 }

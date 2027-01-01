@@ -23,6 +23,7 @@ data class AppSettingsUiState(
     val userName: String = "",
     val baseUrl: String = "",
     val homeEndpoint: String = "/home",
+    val showBottomBar: Boolean = true,
     val nameError: String? = null,
     val urlError: String? = null,
     val isSaving: Boolean = false,
@@ -85,6 +86,7 @@ class AppSettingsViewModel(
                     userName = current.userName,
                     baseUrl = current.baseUrl,
                     homeEndpoint = current.homeEndpoint,
+                    showBottomBar = current.showBottomBar,
                     dailyReminderEnabled = current.dailyReminderEnabled,
                     dailyReminder1Hour = current.dailyReminder1Hour,
                     dailyReminder1Minute = current.dailyReminder1Minute,
@@ -116,6 +118,10 @@ class AppSettingsViewModel(
 
     fun updateHomeEndpoint(endpoint: String) {
         _uiState.update { it.copy(homeEndpoint = endpoint) }
+    }
+
+    fun updateShowBottomBar(show: Boolean) {
+        _uiState.update { it.copy(showBottomBar = show) }
     }
 
     fun updateDailyReminderEnabled(enabled: Boolean) {
@@ -255,7 +261,12 @@ class AppSettingsViewModel(
 
         viewModelScope.launch {
             _uiState.update { it.copy(isSaving = true) }
-            preferencesRepository.saveAppSettings(trimmedName, normalizedUrl, normalizedEndpoint)
+            preferencesRepository.saveAppSettings(
+                userName = trimmedName,
+                baseUrl = normalizedUrl,
+                homeEndpoint = normalizedEndpoint,
+                showBottomBar = current.showBottomBar
+            )
             preferencesRepository.saveDailyReminderSettings(
                 enabled = current.dailyReminderEnabled,
                 hour1 = current.dailyReminder1Hour,

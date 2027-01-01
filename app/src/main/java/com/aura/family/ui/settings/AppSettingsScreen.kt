@@ -180,6 +180,30 @@ fun AppSettingsScreen(
                         ),
                         modifier = Modifier.fillMaxWidth()
                     )
+
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text(
+                                text = "Show Bottom Bar",
+                                style = MaterialTheme.typography.titleSmall
+                            )
+                            Text(
+                                text = "Toggle the Home / SOS / Back bar on the main screen.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = uiState.showBottomBar,
+                            onCheckedChange = viewModel::updateShowBottomBar
+                        )
+                    }
                 }
             }
 

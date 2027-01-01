@@ -1,18 +1,28 @@
 package com.aura.family.ui.home
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Message
 import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.PermissionRequest
+import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -498,88 +508,90 @@ fun HomeScreen(
                 }
             },
             bottomBar = {
-                Surface(
-                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
-                    shadowElevation = 2.dp
-                ) {
-                    Column {
-                        HorizontalDivider(
-                            thickness = 0.5.dp,
-                            color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
-                        )
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .navigationBarsPadding()
-                                .height(46.dp)
-                                .padding(horizontal = 16.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceEvenly
-                        ) {
-                            // Symbol 1: Home
-                            IconButton(
-                                onClick = {
-                                    if (uiState.homeUrl.isNotBlank()) {
-                                        webViewRef?.loadUrl(uiState.homeUrl)
-                                    } else {
-                                        onNavigateToAppSettings()
-                                    }
-                                },
-                                modifier = Modifier.size(40.dp)
+                if (uiState.settings.showBottomBar) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+                        shadowElevation = 2.dp
+                    ) {
+                        Column {
+                            HorizontalDivider(
+                                thickness = 0.5.dp,
+                                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .navigationBarsPadding()
+                                    .height(46.dp)
+                                    .padding(horizontal = 16.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceEvenly
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Home,
-                                    contentDescription = "Home",
-                                    modifier = Modifier.size(22.dp),
-                                    tint = MaterialTheme.colorScheme.onSurface
-                                )
-                            }
+                                // Symbol 1: Home
+                                IconButton(
+                                    onClick = {
+                                        if (uiState.homeUrl.isNotBlank()) {
+                                            webViewRef?.loadUrl(uiState.homeUrl)
+                                        } else {
+                                            onNavigateToAppSettings()
+                                        }
+                                    },
+                                    modifier = Modifier.size(40.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Home,
+                                        contentDescription = "Home",
+                                        modifier = Modifier.size(22.dp),
+                                        tint = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
 
-                            // Symbol 2 (Center): Exclusive SOS Trigger
-                            Surface(
-                                onClick = { viewModel.sendSosAlert() },
-                                enabled = !uiState.isSendingSos,
-                                shape = CircleShape,
-                                color = AlertCrimson,
-                                contentColor = Color.White,
-                                modifier = Modifier.size(36.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    if (uiState.isSendingSos) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(16.dp),
-                                            strokeWidth = 2.dp,
-                                            color = Color.White
-                                        )
-                                    } else {
-                                        Text(
-                                            text = "SOS",
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.ExtraBold,
-                                            letterSpacing = 0.4.sp,
-                                            color = Color.White
-                                        )
+                                // Symbol 2 (Center): Exclusive SOS Trigger
+                                Surface(
+                                    onClick = { viewModel.sendSosAlert() },
+                                    enabled = !uiState.isSendingSos,
+                                    shape = CircleShape,
+                                    color = AlertCrimson,
+                                    contentColor = Color.White,
+                                    modifier = Modifier.size(36.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        if (uiState.isSendingSos) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(16.dp),
+                                                strokeWidth = 2.dp,
+                                                color = Color.White
+                                            )
+                                        } else {
+                                            Text(
+                                                text = "SOS",
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                letterSpacing = 0.4.sp,
+                                                color = Color.White
+                                            )
+                                        }
                                     }
                                 }
-                            }
 
-                            // Symbol 3: Back
-                            IconButton(
-                                onClick = {
-                                    if (webViewRef?.canGoBack() == true) {
-                                        webViewRef?.goBack()
-                                    } else {
-                                        activity?.moveTaskToBack(true)
-                                    }
-                                },
-                                modifier = Modifier.size(40.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                                    contentDescription = "Back",
-                                    modifier = Modifier.size(22.dp),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                                // Symbol 3: Back
+                                IconButton(
+                                    onClick = {
+                                        if (webViewRef?.canGoBack() == true) {
+                                            webViewRef?.goBack()
+                                        } else {
+                                            activity?.moveTaskToBack(true)
+                                        }
+                                    },
+                                    modifier = Modifier.size(40.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                        contentDescription = "Back",
+                                        modifier = Modifier.size(22.dp),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                             }
                         }
                     }
@@ -619,6 +631,58 @@ private fun PersistentAuraWebView(
     onUrlChanged: (String) -> Unit,
     onProgressChanged: (Int) -> Unit
 ) {
+    val context = LocalContext.current
+    var pendingFileCallback by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
+    var pendingWebPermission by remember { mutableStateOf<PermissionRequest?>(null) }
+
+    val fileChooserLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val callback = pendingFileCallback
+        pendingFileCallback = null
+        if (callback == null) return@rememberLauncherForActivityResult
+
+        val data = result.data
+        val uris: Array<Uri>? = when {
+            result.resultCode != Activity.RESULT_OK -> null
+            data?.clipData != null -> {
+                val clip = data.clipData!!
+                Array(clip.itemCount) { idx -> clip.getItemAt(idx).uri }
+            }
+            else -> WebChromeClient.FileChooserParams.parseResult(result.resultCode, data)
+        }
+        callback.onReceiveValue(uris)
+    }
+
+    val micPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val request = pendingWebPermission
+        pendingWebPermission = null
+        if (request == null) return@rememberLauncherForActivityResult
+        if (granted) {
+            val audioRes = request.resources.filter {
+                it == PermissionRequest.RESOURCE_AUDIO_CAPTURE
+            }.toTypedArray()
+            if (audioRes.isNotEmpty()) {
+                request.grant(audioRes)
+            } else {
+                request.deny()
+            }
+        } else {
+            request.deny()
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            pendingFileCallback?.onReceiveValue(null)
+            pendingFileCallback = null
+            pendingWebPermission?.deny()
+            pendingWebPermission = null
+        }
+    }
+
     AndroidView(
         modifier = Modifier.fillMaxSize(),
         factory = { ctx ->
@@ -636,17 +700,114 @@ private fun PersistentAuraWebView(
                     javaScriptEnabled = true
                     domStorageEnabled = true
                     databaseEnabled = true
+                    allowFileAccess = true
+                    allowContentAccess = true
+                    mediaPlaybackRequiresUserGesture = false
                     cacheMode = WebSettings.LOAD_DEFAULT
                     useWideViewPort = true
                     loadWithOverviewMode = true
                     builtInZoomControls = false
                     displayZoomControls = false
                     javaScriptCanOpenWindowsAutomatically = true
+                    setSupportMultipleWindows(true)
                 }
 
                 webChromeClient = object : WebChromeClient() {
                     override fun onProgressChanged(view: WebView?, newProgress: Int) {
                         onProgressChanged(newProgress)
+                    }
+
+                    override fun onShowFileChooser(
+                        webView: WebView?,
+                        filePathCallback: ValueCallback<Array<Uri>>?,
+                        fileChooserParams: FileChooserParams?
+                    ): Boolean {
+                        pendingFileCallback?.onReceiveValue(null)
+                        pendingFileCallback = filePathCallback
+
+                        val acceptTypes = fileChooserParams?.acceptTypes
+                            ?.filter { it.isNotBlank() }
+                            .orEmpty()
+                        val allowMultiple = fileChooserParams?.mode == FileChooserParams.MODE_OPEN_MULTIPLE
+
+                        val pickerIntent = try {
+                            fileChooserParams?.createIntent()?.apply {
+                                if (allowMultiple) {
+                                    putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                                }
+                            }
+                        } catch (_: Exception) {
+                            null
+                        } ?: Intent(Intent.ACTION_GET_CONTENT).apply {
+                            addCategory(Intent.CATEGORY_OPENABLE)
+                            type = if (acceptTypes.size == 1) acceptTypes.first() else "image/*"
+                            if (acceptTypes.size > 1) {
+                                putExtra(Intent.EXTRA_MIME_TYPES, acceptTypes.toTypedArray())
+                            }
+                            if (allowMultiple) {
+                                putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                            }
+                        }
+
+                        return try {
+                            fileChooserLauncher.launch(
+                                Intent.createChooser(pickerIntent, "Select file or image")
+                            )
+                            true
+                        } catch (_: Exception) {
+                            pendingFileCallback?.onReceiveValue(null)
+                            pendingFileCallback = null
+                            false
+                        }
+                    }
+
+                    override fun onPermissionRequest(request: PermissionRequest?) {
+                        if (request == null) return
+                        val wantsAudio = request.resources.contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE)
+                        if (!wantsAudio) {
+                            request.deny()
+                            return
+                        }
+                        val hasMic = ContextCompat.checkSelfPermission(
+                            context,
+                            Manifest.permission.RECORD_AUDIO
+                        ) == PackageManager.PERMISSION_GRANTED
+                        if (hasMic) {
+                            request.grant(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE))
+                        } else {
+                            pendingWebPermission?.deny()
+                            pendingWebPermission = request
+                            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                        }
+                    }
+
+                    override fun onCreateWindow(
+                        view: WebView?,
+                        isDialog: Boolean,
+                        isUserGesture: Boolean,
+                        resultMsg: Message?
+                    ): Boolean {
+                        val mainWebView = view ?: return false
+                        val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
+                        val tempWebView = WebView(ctx).apply {
+                            webViewClient = object : WebViewClient() {
+                                override fun shouldOverrideUrlLoading(
+                                    popupView: WebView?,
+                                    request: WebResourceRequest?
+                                ): Boolean {
+                                    val popupUri = request?.url ?: return false
+                                    val handledExternally = handleExternalOrMapsUrl(ctx, popupUri)
+                                    if (!handledExternally) {
+                                        mainWebView.loadUrl(popupUri.toString())
+                                    }
+                                    popupView?.destroy()
+                                    return true
+                                }
+                            }
+                        }
+                        transport.webView = tempWebView
+                        resultMsg.sendToTarget()
+                        return true
                     }
                 }
 
@@ -656,16 +817,7 @@ private fun PersistentAuraWebView(
                         request: WebResourceRequest?
                     ): Boolean {
                         val uri = request?.url ?: return false
-                        val scheme = uri.scheme?.lowercase()
-                        if (scheme == "http" || scheme == "https") {
-                            return false
-                        }
-                        return try {
-                            ctx.startActivity(Intent(Intent.ACTION_VIEW, uri))
-                            true
-                        } catch (_: Exception) {
-                            false
-                        }
+                        return handleExternalOrMapsUrl(ctx, uri)
                     }
 
                     override fun onPageFinished(view: WebView?, url: String?) {
@@ -684,6 +836,86 @@ private fun PersistentAuraWebView(
             }
         }
     )
+}
+
+private fun isMapsUrl(uri: Uri): Boolean {
+    val scheme = uri.scheme?.lowercase().orEmpty()
+    if (scheme == "geo" || scheme == "google.navigation" || scheme == "waze") return true
+    if (scheme != "http" && scheme != "https") return false
+    val host = uri.host?.lowercase().orEmpty()
+    val path = uri.path?.lowercase().orEmpty()
+    return host == "maps.app.goo.gl" ||
+        host.startsWith("maps.google.") ||
+        (host == "goo.gl" && path.startsWith("/maps")) ||
+        ((host == "google.com" || host.startsWith("www.google.")) && path.startsWith("/maps")) ||
+        (host.contains(".google.") && path.startsWith("/maps"))
+}
+
+private fun handleExternalOrMapsUrl(context: Context, uri: Uri): Boolean {
+    val scheme = uri.scheme?.lowercase().orEmpty()
+
+    if (scheme == "intent") {
+        return try {
+            val intent = Intent.parseUri(uri.toString(), Intent.URI_INTENT_SCHEME).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            try {
+                context.startActivity(intent)
+                true
+            } catch (_: ActivityNotFoundException) {
+                val fallbackUrl = intent.getStringExtra("browser_fallback_url")
+                if (!fallbackUrl.isNullOrBlank()) {
+                    context.startActivity(
+                        Intent(Intent.ACTION_VIEW, Uri.parse(fallbackUrl)).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                    )
+                    true
+                } else {
+                    false
+                }
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    if (isMapsUrl(uri)) {
+        val mapsIntent = Intent(Intent.ACTION_VIEW, uri).apply {
+            setPackage("com.google.android.apps.maps")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return try {
+            context.startActivity(mapsIntent)
+            true
+        } catch (_: ActivityNotFoundException) {
+            try {
+                context.startActivity(
+                    Intent(Intent.ACTION_VIEW, uri).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                )
+                true
+            } catch (_: Exception) {
+                false
+            }
+        }
+    }
+
+    if (scheme == "http" || scheme == "https") {
+        return false
+    }
+
+    return try {
+        context.startActivity(
+            Intent(Intent.ACTION_VIEW, uri).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        )
+        true
+    } catch (_: Exception) {
+        false
+    }
 }
 
 @Composable

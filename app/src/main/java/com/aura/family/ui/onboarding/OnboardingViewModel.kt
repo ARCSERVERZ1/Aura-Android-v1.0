@@ -24,6 +24,7 @@ data class PermissionStatusState(
     val foregroundLocationGranted: Boolean = false,
     val backgroundLocationGranted: Boolean = false,
     val phoneStateGranted: Boolean = false,
+    val microphoneGranted: Boolean = false,
     val notificationsGranted: Boolean = false,
     val batteryOptimizationExempted: Boolean = false
 ) {
@@ -31,6 +32,7 @@ data class PermissionStatusState(
         get() = foregroundLocationGranted &&
             backgroundLocationGranted &&
             phoneStateGranted &&
+            microphoneGranted &&
             notificationsGranted &&
             batteryOptimizationExempted
 }
@@ -82,6 +84,11 @@ class OnboardingViewModel(
             Manifest.permission.READ_PHONE_STATE
         ) == PackageManager.PERMISSION_GRANTED
 
+        val micGranted = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+
         val notifGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             ContextCompat.checkSelfPermission(
                 context,
@@ -100,6 +107,7 @@ class OnboardingViewModel(
                     foregroundLocationGranted = fgGranted,
                     backgroundLocationGranted = bgGranted,
                     phoneStateGranted = phoneGranted,
+                    microphoneGranted = micGranted,
                     notificationsGranted = notifGranted,
                     batteryOptimizationExempted = batteryExempt
                 )

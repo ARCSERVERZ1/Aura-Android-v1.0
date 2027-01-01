@@ -35,8 +35,9 @@ class PeriodicAlarmReceiver : BroadcastReceiver() {
                 val settings = app.container.preferencesRepository.settingsFlow.first()
                 if (!settings.isOnboardingCompleted) return@launch
 
-                // Keep foreground monitoring service alive
-                AuraMonitoringService.start(appContext)
+                // Keep foreground monitoring service and watchdog alive
+                AuraMonitoringService.startSafely(appContext)
+                ServiceWatchdogReceiver.scheduleNext(appContext)
 
                 if (settings.isPeriodicEnabled) {
                     scheduleNext(appContext, settings.periodicIntervalMinutes)

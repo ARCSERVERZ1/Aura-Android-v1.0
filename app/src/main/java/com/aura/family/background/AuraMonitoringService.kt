@@ -52,7 +52,9 @@ data class ServiceDiagnosticsState(
     val activeSchedulerMode: String = "Stopped",
     val lastPeriodicTickMs: Long = 0L,
     val initialBatteryPct: Int? = null,
-    val currentBatteryPct: Int? = null
+    val currentBatteryPct: Int? = null,
+    val restartCount: Int = 0,
+    val lastWatchdogRestartMs: Long = 0L
 )
 
 class AuraMonitoringService : Service() {
@@ -91,10 +93,13 @@ class AuraMonitoringService : Service() {
             lastHeartbeatMs = now,
             activeSchedulerMode = "Initializing",
             initialBatteryPct = initialBattery,
-            currentBatteryPct = initialBattery
+            currentBatteryPct = initialBattery,
+            restartCount = ServiceWatchdogReceiver.getRestartCount(applicationContext),
+            lastWatchdogRestartMs = ServiceWatchdogReceiver.getLastRestartMs(applicationContext)
         )
         createNotificationChannel()
         startForegroundWithAppropriateTypes(isPrivacyMode = false)
+        ServiceWatchdogReceiver.scheduleNext(applicationContext)
         registerBatteryReceiver()
         observeSettingsAndRunLoop()
         observeMqttTags()
@@ -103,6 +108,7 @@ class AuraMonitoringService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        ServiceWatchdogReceiver.scheduleNext(applicationContext)
         serviceScope.launch {
             val settings = (application as AuraApplication).container.preferencesRepository.settingsFlow.first()
             startForegroundWithAppropriateTypes(isPrivacyMode = settings.isPrivacyModeEnabled)
@@ -113,6 +119,15 @@ class AuraMonitoringService : Service() {
             )
         }
         return START_STICKY
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        // Keep family-safety monitoring alive even if the app is swiped from Recents
+        if (!explicitlyStopped) {
+            ServiceWatchdogReceiver.scheduleImmediateRestart(applicationContext, 1_500L)
+            ServiceWatchdogReceiver.scheduleNext(applicationContext)
+        }
+        super.onTaskRemoved(rootIntent)
     }
 
     override fun onDestroy() {
@@ -136,6 +151,9 @@ class AuraMonitoringService : Service() {
             it.copy(isRunning = false, activeSchedulerMode = "Stopped")
         }
         serviceScope.cancel()
+        if (!explicitlyStopped) {
+            ServiceWatchdogReceiver.scheduleImmediateRestart(applicationContext, 2_000L)
+        }
         super.onDestroy()
     }
 
@@ -652,12 +670,27 @@ class AuraMonitoringService : Service() {
             NotificationManagerCompat.from(context).notify(notifId, notification)
         }
 
+        @Volatile
+        private var explicitlyStopped: Boolean = false
+
         fun start(context: Context) {
+            explicitlyStopped = false
+            startSafely(context)
+        }
+
+        fun startSafely(context: Context) {
+            explicitlyStopped = false
             val intent = Intent(context, AuraMonitoringService::class.java)
-            ContextCompat.startForegroundService(context, intent)
+            try {
+                ContextCompat.startForegroundService(context, intent)
+            } catch (_: Exception) {
+                // On Android 12+ background start restrictions, ensure watchdog retries later
+                ServiceWatchdogReceiver.scheduleNext(context, 60_000L)
+            }
         }
 
         fun stop(context: Context) {
+            explicitlyStopped = true
             context.stopService(Intent(context, AuraMonitoringService::class.java))
         }
     }

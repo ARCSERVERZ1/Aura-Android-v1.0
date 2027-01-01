@@ -19,8 +19,9 @@ class PeriodicTelemetryWorker(
             return Result.success()
         }
 
-        // Ensure background service stays alive
-        AuraMonitoringService.start(applicationContext)
+        // Ensure background service and watchdog stay alive
+        AuraMonitoringService.startSafely(applicationContext)
+        ServiceWatchdogReceiver.scheduleNext(applicationContext)
 
         if (!settings.isPeriodicEnabled || settings.isPrivacyModeEnabled) {
             return Result.success()

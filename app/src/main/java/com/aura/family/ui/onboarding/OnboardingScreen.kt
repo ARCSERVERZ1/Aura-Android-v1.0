@@ -29,6 +29,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.LocationOn
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Person
@@ -103,6 +104,12 @@ fun OnboardingScreen(
     }
 
     val phoneStateLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) {
+        viewModel.refreshPermissions(context)
+    }
+
+    val microphoneLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) {
         viewModel.refreshPermissions(context)
@@ -269,6 +276,17 @@ fun OnboardingScreen(
                     buttonLabel = "Allow Phone State",
                     onGrantClick = {
                         phoneStateLauncher.launch(Manifest.permission.READ_PHONE_STATE)
+                    }
+                )
+
+                PermissionCardItem(
+                    icon = Icons.Rounded.Mic,
+                    title = "Microphone (Voice Input)",
+                    description = "Lets you press the mic button inside the web portal to dictate messages.",
+                    isGranted = uiState.permissions.microphoneGranted,
+                    buttonLabel = "Allow Mic",
+                    onGrantClick = {
+                        microphoneLauncher.launch(Manifest.permission.RECORD_AUDIO)
                     }
                 )
 
